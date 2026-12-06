@@ -43,3 +43,4 @@ task --list          # one target per check: lint:*, test:*, build
 
 - No `AGENTS.md` line limit job yet: the shared check needs a checksummed task include.
 - No `v0` major tag: the module is a library, consumers pin a version.
+- README carries Errors and Known limits sections, because consumers need them beside the usage.
