@@ -1,0 +1,22 @@
+name: codeql
+
+# The analysis comes from the shared reusable workflow in ostendorf-cloud/workflows. The
+# triggers and the permissions stay here: a called workflow carries none of its own.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "41 4 * * 1"
+
+permissions:
+  security-events: write
+  contents: read
+  actions: read
+
+jobs:
+  analyze:
+    uses: ostendorf-cloud/workflows/.github/workflows/reusable-codeql.yaml@v0
+    with:
+      languages: '["go"]'
