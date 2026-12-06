@@ -1,0 +1,11 @@
+coverage.out
+.DS_Store
+.worktrees/
+.claude/worktrees/
+.claude/.cc-writes/
+
+# Credentials never belong in this repository. Tests generate a throwaway key.
+*.pem
+*.key
+.env
+.env.*
