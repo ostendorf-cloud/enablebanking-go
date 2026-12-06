@@ -207,7 +207,7 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return resp.StatusCode, newAPIError(cl.op, resp, body)
+		return resp.StatusCode, newAPIError(cl.op, resp, body, c.now())
 	}
 
 	// An empty success body, for example a 204, has nothing to decode.
@@ -368,7 +368,7 @@ type errorBody struct {
 	Detail  json.RawMessage `json:"detail"`
 }
 
-func newAPIError(op string, resp *http.Response, body []byte) *APIError {
+func newAPIError(op string, resp *http.Response, body []byte, now time.Time) *APIError {
 	e := &APIError{Op: op, Status: resp.StatusCode}
 
 	var parsed errorBody
@@ -384,7 +384,7 @@ func newAPIError(op string, resp *http.Response, body []byte) *APIError {
 	}
 
 	if errors.Is(e, ErrRateLimited) {
-		if wait, ok := retryAfter(resp.Header.Get("Retry-After")); ok {
+		if wait, ok := retryAfter(resp.Header.Get("Retry-After"), now); ok {
 			e.RetryAfter = wait
 		} else {
 			e.RetryAfter = DefaultRateLimitWait

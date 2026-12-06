@@ -142,7 +142,8 @@ Test a kind with `errors.Is`. Never match on error text.
 | `ErrInvalidResponse` | The API answered success without what the call needs. |
 | `ErrContinuationLoop` | The API kept offering a next page without end. |
 
-- `RetryAfter` comes from the `Retry-After` header, and is six hours when the response has none.
+- `RetryAfter` comes from the `Retry-After` header, as seconds or an HTTP date, capped at 24 hours.
+  It is six hours when the header is missing, unreadable, negative or a date that has passed.
 - The consumers plan for about four syncs per day per account. This is a planning figure.
   The bank and the vendor set the real limit. It is not verified here.
 - `ErrInvalidRequest`, `ErrInvalidResponse` and `ErrContinuationLoop` are not `APIError` values.

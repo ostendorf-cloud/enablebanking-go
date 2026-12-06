@@ -82,6 +82,8 @@ func TestAPIErrorIsNilReceiver(t *testing.T) {
 func TestRateLimitWaitHint(t *testing.T) {
 	t.Parallel()
 
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
 	tests := []struct {
 		name   string
 		header string
@@ -93,6 +95,12 @@ func TestRateLimitWaitHint(t *testing.T) {
 		{name: "negative", header: "-5", want: DefaultRateLimitWait},
 		{name: "over cap", header: "99999999999", want: maxRetryAfter},
 		{name: "at cap", header: "86400", want: maxRetryAfter},
+		{name: "http date ahead", header: now.Add(90 * time.Second).Format(http.TimeFormat), want: 90 * time.Second},
+		{name: "http date far ahead", header: now.Add(72 * time.Hour).Format(http.TimeFormat), want: maxRetryAfter},
+		{name: "http date now", header: now.Format(http.TimeFormat), want: DefaultRateLimitWait},
+		{name: "http date past", header: now.Add(-time.Hour).Format(http.TimeFormat), want: DefaultRateLimitWait},
+		{name: "http date other form", header: now.Add(time.Minute).Format(time.RFC850), want: time.Minute},
+		{name: "date not in http form", header: now.Add(time.Minute).Format(time.RFC3339), want: DefaultRateLimitWait},
 	}
 
 	for _, tt := range tests {
@@ -107,6 +115,7 @@ func TestRateLimitWaitHint(t *testing.T) {
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = w.Write([]byte(`{"error":"ASPSP_RATE_LIMIT_EXCEEDED"}`))
 			}))
+			c.now = func() time.Time { return now }
 
 			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, nil)
 
