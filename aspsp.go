@@ -149,7 +149,7 @@ func secondsToDuration(raw json.RawMessage) (time.Duration, error) {
 // ListASPSPs returns the banks the API can connect to, optionally filtered.
 func (c *Client) ListASPSPs(ctx context.Context, opts ListASPSPsOptions) ([]ASPSP, error) {
 	if opts.Country != "" && !countryPattern.MatchString(opts.Country) {
-		return nil, ErrInvalidCountry
+		return nil, fmt.Errorf("%w: %w: country filter", ErrInvalidRequest, ErrInvalidCountry)
 	}
 
 	query := url.Values{}
