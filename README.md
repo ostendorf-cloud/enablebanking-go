@@ -185,6 +185,10 @@ case errors.As(err, &apiErr):
 | `WithTokenTTL` | Lifetime of the JWTs, at most 24 hours | one hour |
 
 - Whether sandbox applications use another host is not verified here. Set `WithBaseURL` if they do.
+- `WithBaseURL` accepts `https`, and `http` only for `127.0.0.1`, `::1` and `localhost`.
+  It rejects user information.
+- The default HTTP client does not follow redirects. A 3xx response comes back as an `APIError`.
+  A client passed to `WithHTTPClient` should set `CheckRedirect` to return `http.ErrUseLastResponse`.
 
 ## Development
 
