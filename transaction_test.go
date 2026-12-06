@@ -6,10 +6,12 @@ package enablebanking
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -141,6 +143,21 @@ func TestGetTransactionsValidation(t *testing.T) {
 
 			if got := tokens.calls.Load(); got != 0 {
 				t.Errorf("%d tokens created, want none", got)
+			}
+
+			// The iterator refuses the same way and yields the error once.
+			var errs int
+
+			for tx, err := range c.Transactions(context.Background(), tt.req) {
+				errs++
+
+				if !errors.Is(err, ErrInvalidRequest) || !reflect.DeepEqual(tx, Transaction{}) {
+					t.Errorf("iterator yielded %+v, %v", tx, err)
+				}
+			}
+
+			if errs != 1 {
+				t.Errorf("iterator yielded %d errors, want 1", errs)
 			}
 		})
 	}
@@ -448,6 +465,372 @@ func TestGetTransactionsAPIErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// pagedServer serves the pages by continuation key. The first page has no key in the request.
+// It records the keys of the requests.
+type pagedServer struct {
+	pages map[string]string
+	mu    sync.Mutex
+	keys  []string
+}
+
+func (s *pagedServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("continuation_key")
+
+	s.mu.Lock()
+	s.keys = append(s.keys, key)
+	s.mu.Unlock()
+
+	body, ok := s.pages[key]
+	if !ok {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"WRONG_CONTINUATION_KEY","message":"x"}`))
+
+		return
+	}
+
+	_, _ = w.Write([]byte(body))
+}
+
+func (s *pagedServer) requested() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]string(nil), s.keys...)
+}
+
+func entries(t *testing.T, seq func(func(Transaction, error) bool)) (refs []string, err error) {
+	t.Helper()
+
+	var yieldedAfterError bool
+
+	for tx, e := range seq {
+		if err != nil {
+			yieldedAfterError = true
+		}
+
+		if e != nil {
+			err = e
+
+			if !reflect.DeepEqual(tx, Transaction{}) {
+				t.Errorf("error yielded with transaction %+v", tx)
+			}
+
+			continue
+		}
+
+		refs = append(refs, tx.EntryReference)
+	}
+
+	if yieldedAfterError {
+		t.Error("iterator yielded after its error")
+	}
+
+	return refs, err
+}
+
+func TestTransactionsFollowsContinuationKey(t *testing.T) {
+	t.Parallel()
+
+	srv := &pagedServer{pages: map[string]string{
+		"":   page("k1", `{"entry_reference":"a"}`, `{"entry_reference":"b"}`),
+		"k1": page("k2", `{"entry_reference":"c"}`),
+		"k2": page("", `{"entry_reference":"d"}`),
+	}}
+
+	c, _ := newTestClient(t, srv)
+
+	refs, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID}))
+	if err != nil {
+		t.Fatalf("Transactions: %v", err)
+	}
+
+	if want := []string{"a", "b", "c", "d"}; !reflect.DeepEqual(refs, want) {
+		t.Errorf("refs = %v, want %v", refs, want)
+	}
+
+	if want := []string{"", "k1", "k2"}; !reflect.DeepEqual(srv.requested(), want) {
+		t.Errorf("keys requested = %q, want %q", srv.requested(), want)
+	}
+}
+
+func TestTransactionsSinglePageAndEmpty(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "single page", body: page("", `{"entry_reference":"a"}`), want: []string{"a"}},
+		{name: "null key", body: `{"transactions":[{"entry_reference":"a"}],"continuation_key":null}`, want: []string{"a"}},
+		{name: "no transactions", body: page(""), want: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := &pagedServer{pages: map[string]string{"": tt.body}}
+			c, _ := newTestClient(t, srv)
+
+			refs, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID}))
+			if err != nil || !reflect.DeepEqual(refs, tt.want) {
+				t.Errorf("refs = %v, err = %v", refs, err)
+			}
+
+			if got := len(srv.requested()); got != 1 {
+				t.Errorf("%d requests, want 1", got)
+			}
+		})
+	}
+}
+
+func TestTransactionsStartsAtGivenKey(t *testing.T) {
+	t.Parallel()
+
+	srv := &pagedServer{pages: map[string]string{"start": page("", `{"entry_reference":"z"}`)}}
+	c, _ := newTestClient(t, srv)
+
+	refs, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID, ContinuationKey: "start"}))
+	if err != nil || !reflect.DeepEqual(refs, []string{"z"}) {
+		t.Errorf("refs = %v, err = %v", refs, err)
+	}
+}
+
+func TestTransactionsFollowsEmptyPageWithKey(t *testing.T) {
+	t.Parallel()
+
+	srv := &pagedServer{pages: map[string]string{
+		"":   page("k1"),
+		"k1": page("", `{"entry_reference":"a"}`),
+	}}
+
+	c, _ := newTestClient(t, srv)
+
+	refs, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID}))
+	if err != nil || !reflect.DeepEqual(refs, []string{"a"}) {
+		t.Errorf("refs = %v, err = %v", refs, err)
+	}
+}
+
+func TestTransactionsStopsWhenCallerBreaks(t *testing.T) {
+	t.Parallel()
+
+	srv := &pagedServer{pages: map[string]string{
+		"":   page("k1", `{"entry_reference":"a"}`, `{"entry_reference":"b"}`),
+		"k1": page("", `{"entry_reference":"c"}`),
+	}}
+
+	c, _ := newTestClient(t, srv)
+
+	var got []string
+
+	for tx, err := range c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID}) {
+		if err != nil {
+			t.Fatalf("Transactions: %v", err)
+		}
+
+		got = append(got, tx.EntryReference)
+
+		break
+	}
+
+	if !reflect.DeepEqual(got, []string{"a"}) {
+		t.Errorf("got %v", got)
+	}
+
+	if keys := srv.requested(); len(keys) != 1 {
+		t.Errorf("keys requested = %q, want one request", keys)
+	}
+}
+
+func TestTransactionsSurvivesFieldOfWrongType(t *testing.T) {
+	t.Parallel()
+
+	srv := &pagedServer{pages: map[string]string{
+		"":   page("k1", `{"entry_reference":"a","note":5}`),
+		"k1": page("", `{"entry_reference":"b","remittance_information":"x"}`),
+	}}
+
+	c, _ := newTestClient(t, srv)
+
+	refs, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID}))
+	if err != nil || !reflect.DeepEqual(refs, []string{"a", "b"}) {
+		t.Errorf("refs = %v, err = %v", refs, err)
+	}
+}
+
+func TestTransactionsErrorOnSecondPage(t *testing.T) {
+	t.Parallel()
+
+	srv := &pagedServer{pages: map[string]string{
+		"": page("missing", `{"entry_reference":"a"}`),
+	}}
+
+	c, _ := newTestClient(t, srv)
+
+	refs, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID}))
+
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "WRONG_CONTINUATION_KEY" {
+		t.Fatalf("error = %v, want APIError WRONG_CONTINUATION_KEY", err)
+	}
+
+	if !reflect.DeepEqual(refs, []string{"a"}) {
+		t.Errorf("refs = %v", refs)
+	}
+
+	if strings.Contains(err.Error(), "missing") || strings.Contains(err.Error(), testAccountUID) {
+		t.Errorf("error carries a value: %v", err)
+	}
+}
+
+func TestTransactionsMapsErrorsToSentinels(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   error
+	}{
+		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"error":"UNAUTHORIZED_ACCESS"}`, want: ErrUnauthorized},
+		{name: "rate limit", status: http.StatusTooManyRequests, body: `{}`, want: ErrRateLimited},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+
+			_, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID}))
+			if !errors.Is(err, tt.want) {
+				t.Errorf("error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestTransactionsRepeatedKey(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		pages map[string]string
+		start string
+		want  []string
+	}{
+		{
+			name:  "same key again",
+			pages: map[string]string{"": page("k1", `{"entry_reference":"a"}`), "k1": page("k1", `{"entry_reference":"b"}`)},
+			want:  []string{"a", "b"},
+		},
+		{
+			name:  "cycle over two keys",
+			pages: map[string]string{"": page("k1", `{"entry_reference":"a"}`), "k1": page("k2"), "k2": page("k1")},
+			want:  []string{"a"},
+		},
+		{
+			name:  "start key comes back",
+			pages: map[string]string{"s": page("s", `{"entry_reference":"a"}`)},
+			start: "s",
+			want:  []string{"a"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, &pagedServer{pages: tt.pages})
+
+			refs, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID, ContinuationKey: tt.start}))
+			if !errors.Is(err, ErrContinuationLoop) {
+				t.Fatalf("error = %v, want ErrContinuationLoop", err)
+			}
+
+			if !reflect.DeepEqual(refs, tt.want) {
+				t.Errorf("refs = %v, want %v", refs, tt.want)
+			}
+
+			if strings.Contains(err.Error(), "k1") || strings.Contains(err.Error(), testAccountUID) {
+				t.Errorf("error carries a value: %v", err)
+			}
+		})
+	}
+}
+
+func TestTransactionsPageCap(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := requests.Add(1)
+
+		_, _ = w.Write([]byte(page(fmt.Sprintf("key-%d", n), `{"entry_reference":"x"}`)))
+	}))
+
+	refs, err := entries(t, c.Transactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID}))
+	if !errors.Is(err, ErrContinuationLoop) {
+		t.Fatalf("error = %v, want ErrContinuationLoop", err)
+	}
+
+	if got := requests.Load(); got != maxTransactionPages {
+		t.Errorf("%d requests, want %d", got, maxTransactionPages)
+	}
+
+	if len(refs) != maxTransactionPages {
+		t.Errorf("%d transactions, want %d", len(refs), maxTransactionPages)
+	}
+}
+
+func TestTransactionsContextCancelBetweenPages(t *testing.T) {
+	t.Parallel()
+
+	srv := &pagedServer{pages: map[string]string{
+		"":   page("k1", `{"entry_reference":"a"}`),
+		"k1": page("", `{"entry_reference":"b"}`),
+	}}
+
+	c, _ := newTestClient(t, srv)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var refs []string
+
+	var gotErr error
+
+	for tx, err := range c.Transactions(ctx, TransactionsRequest{AccountUID: testAccountUID}) {
+		if err != nil {
+			gotErr = err
+
+			continue
+		}
+
+		refs = append(refs, tx.EntryReference)
+
+		cancel()
+	}
+
+	if !errors.Is(gotErr, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", gotErr)
+	}
+
+	if !reflect.DeepEqual(refs, []string{"a"}) {
+		t.Errorf("refs = %v", refs)
+	}
+
+	if keys := srv.requested(); len(keys) != 1 {
+		t.Errorf("keys requested = %q, want one request", keys)
 	}
 }
 

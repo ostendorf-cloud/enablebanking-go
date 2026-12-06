@@ -7,11 +7,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"iter"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
+
+// ErrContinuationLoop means the API kept offering a next page without end. Either it returned a
+// continuation key it had returned before, or the iteration passed maxTransactionPages pages.
+var ErrContinuationLoop = errors.New("enablebanking: transactions continuation does not end")
+
+// maxTransactionPages bounds the pages Transactions follows.
+const maxTransactionPages = 1000
 
 // dateLayout is the date format of the API.
 const dateLayout = "2006-01-02"
@@ -376,4 +386,68 @@ func (c *Client) GetTransactions(ctx context.Context, req TransactionsRequest) (
 	}
 
 	return &page, nil
+}
+
+// Transactions iterates over the transactions of an account and follows the continuation key
+// page by page until the API names none. A request that carries a ContinuationKey starts there.
+//
+// The first error ends the iteration. It is yielded once with a zero Transaction. The iteration
+// also ends when the caller stops it, and the context is checked before each page. A page
+// without transactions that names a key is followed. A key that repeats, or more than 1000
+// pages, ends the iteration with ErrContinuationLoop.
+//
+// Transactions arrive as the bank sends them, see TransactionsRequest on filtering.
+func (c *Client) Transactions(ctx context.Context, req TransactionsRequest) iter.Seq2[Transaction, error] {
+	return func(yield func(Transaction, error) bool) {
+		if err := req.validate(); err != nil {
+			yield(Transaction{}, err)
+
+			return
+		}
+
+		seen := map[string]struct{}{}
+		if req.ContinuationKey != "" {
+			seen[req.ContinuationKey] = struct{}{}
+		}
+
+		for pages := 0; ; pages++ {
+			if err := ctx.Err(); err != nil {
+				yield(Transaction{}, fmt.Errorf("enablebanking: get transactions: %w", err))
+
+				return
+			}
+
+			if pages >= maxTransactionPages {
+				yield(Transaction{}, fmt.Errorf("enablebanking: get transactions: %w", ErrContinuationLoop))
+
+				return
+			}
+
+			page, err := c.GetTransactions(ctx, req)
+			if err != nil {
+				yield(Transaction{}, err)
+
+				return
+			}
+
+			for _, tx := range page.Transactions {
+				if !yield(tx, nil) {
+					return
+				}
+			}
+
+			if page.ContinuationKey == "" {
+				return
+			}
+
+			if _, ok := seen[page.ContinuationKey]; ok {
+				yield(Transaction{}, fmt.Errorf("enablebanking: get transactions: %w", ErrContinuationLoop))
+
+				return
+			}
+
+			seen[page.ContinuationKey] = struct{}{}
+			req.ContinuationKey = page.ContinuationKey
+		}
+	}
 }
