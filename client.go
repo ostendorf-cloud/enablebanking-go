@@ -50,18 +50,34 @@ type Client struct {
 // Option configures a Client.
 type Option func(*Client) error
 
-// WithBaseURL sets the base URL, for example the URL of an httptest server.
+// WithBaseURL sets the base URL, for example the URL of an httptest server. The scheme must be
+// https. Plain http is accepted only for a loopback host: 127.0.0.1, ::1 or localhost. A URL
+// with user information is rejected.
 func WithBaseURL(raw string) Option {
 	return func(c *Client) error {
 		u, err := url.Parse(raw)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			return fmt.Errorf("enablebanking: invalid base URL %q", raw)
+		if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil {
+			return errors.New("enablebanking: invalid base URL")
+		}
+
+		switch u.Scheme {
+		case "https":
+		case "http":
+			if !isLoopbackHost(u.Hostname()) {
+				return errors.New("enablebanking: invalid base URL: http is allowed for a loopback host only")
+			}
+		default:
+			return errors.New("enablebanking: invalid base URL: scheme must be https")
 		}
 
 		c.baseURL = u
 
 		return nil
 	}
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
 }
 
 // WithHTTPClient sets the HTTP client. The default is a client with a 30 second timeout that

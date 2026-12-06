@@ -82,6 +82,47 @@ func TestNewValidatesOptions(t *testing.T) {
 	}
 }
 
+func TestWithBaseURL(t *testing.T) {
+	t.Parallel()
+
+	const marker = "url-marker"
+
+	tests := []struct {
+		name    string
+		raw     string
+		wantErr bool
+	}{
+		{name: "https", raw: "https://api.example.com"},
+		{name: "https with path", raw: "https://api.example.com/v1"},
+		{name: "http ipv4 loopback", raw: "http://127.0.0.1:8080"},
+		{name: "http ipv6 loopback", raw: "http://[::1]:8080"},
+		{name: "http localhost", raw: "http://localhost:8080"},
+		{name: "http other host", raw: "http://" + marker + ".example.com", wantErr: true},
+		{name: "http lookalike host", raw: "http://localhost.example.com/" + marker, wantErr: true},
+		{name: "unknown scheme", raw: "ftp://" + marker + ".example.com", wantErr: true},
+		{name: "no scheme", raw: marker + ".example.com", wantErr: true},
+		{name: "no host", raw: "https:///" + marker, wantErr: true},
+		{name: "userinfo", raw: "https://user:" + marker + "@api.example.com", wantErr: true},
+		{name: "user without password", raw: "https://" + marker + "@api.example.com", wantErr: true},
+		{name: "unparsable", raw: "https://[::1/" + marker, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := New(&fakeTokens{}, WithBaseURL(tt.raw))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, wantErr %t", err, tt.wantErr)
+			}
+
+			if err != nil && strings.Contains(err.Error(), marker) {
+				t.Errorf("error text carries the URL: %s", err)
+			}
+		})
+	}
+}
+
 func TestDoSendsAuthenticatedJSONRequest(t *testing.T) {
 	t.Parallel()
 
