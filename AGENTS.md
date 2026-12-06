@@ -6,6 +6,17 @@ apply and are not repeated here.
 ## Layout
 
 - Root package `enablebanking`: the client, JWT auth, typed errors and the API calls.
+- `doc.go`: package comment.
+- `auth.go`: `Signer`, RS256 JWTs from a PEM key given as bytes or a reader.
+- `client.go`: `Client`, options, request building, token cache and response decoding.
+- `errors.go`: `APIError`, the error kinds and the `Retry-After` handling.
+- `amount.go`: `Amount`, a money value kept as a decimal string.
+- `aspsp.go`: `ListASPSPs` and the `ASPSP` type.
+- `auth_flow.go`: `StartAuth`, its request and response, and `ErrInvalidRequest`.
+- `session.go`: `CreateSession`, `GetSession`, `DeleteSession` and the `Session` type.
+- `account.go`: account details, balances and `PickBalance`.
+- `transaction.go`: `GetTransactions`, the `Transactions` iterator and the `Transaction` type.
+- `*_test.go`: tests next to each file, with a throwaway key and an `httptest` server.
 - `scripts/`: license header checks, shared by `task lint:license` and CI.
 - `release-me.yaml`: release configuration. The module is released by tag only.
 
@@ -32,3 +43,4 @@ task --list          # one target per check: lint:*, test:*, build
 
 - No `AGENTS.md` line limit job yet: the shared check needs a checksummed task include.
 - No `v0` major tag: the module is a library, consumers pin a version.
+- README carries Errors and Known limits sections, because consumers need them beside the usage.
