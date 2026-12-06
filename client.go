@@ -215,13 +215,39 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 		return resp.StatusCode, nil
 	}
 
-	if err := json.Unmarshal(body, out); err != nil {
-		// The decoder error names no body content for syntax errors, but an UnmarshalTypeError
-		// names a field. Neither carries a value.
-		return resp.StatusCode, fmt.Errorf("enablebanking: %s: decode response: %w", cl.op, err)
+	if err := decodeJSON(cl.op, body, out); err != nil {
+		return resp.StatusCode, err
 	}
 
 	return resp.StatusCode, nil
+}
+
+// decodeJSON decodes data into out. A failure gives a fixed text and wraps ErrInvalidResponse.
+func decodeJSON(op string, data []byte, out any) error {
+	if err := json.Unmarshal(data, out); err != nil {
+		return decodeError(op, err)
+	}
+
+	return nil
+}
+
+// decodeError maps an error of the JSON decoder to a text without any byte of the body. The
+// decoder names the offending character in a syntax error, and a custom unmarshaller can name a
+// value, so the cause is dropped and only the kind and the offset stay.
+func decodeError(op string, err error) error {
+	var (
+		syntaxErr *json.SyntaxError
+		typeErr   *json.UnmarshalTypeError
+	)
+
+	switch {
+	case errors.As(err, &syntaxErr):
+		return fmt.Errorf("%w: %s: decode response: malformed JSON at offset %d", ErrInvalidResponse, op, syntaxErr.Offset)
+	case errors.As(err, &typeErr):
+		return fmt.Errorf("%w: %s: decode response: unexpected value type at offset %d", ErrInvalidResponse, op, typeErr.Offset)
+	default:
+		return fmt.Errorf("%w: %s: decode response: unexpected shape", ErrInvalidResponse, op)
+	}
 }
 
 // transportError wraps an error of http.Client.Do. The error of net/http names the URL, which can

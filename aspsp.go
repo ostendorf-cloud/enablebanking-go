@@ -175,12 +175,12 @@ func (c *Client) ListASPSPs(ctx context.Context, opts ListASPSPsOptions) ([]ASPS
 
 	items, err := aspspItems(body)
 	if err != nil {
-		return nil, fmt.Errorf("enablebanking: list aspsps: decode response: %w", err)
+		return nil, decodeError("list aspsps", err)
 	}
 
 	var out []ASPSP
-	if err := json.Unmarshal(items, &out); err != nil {
-		return nil, fmt.Errorf("enablebanking: list aspsps: decode response: %w", err)
+	if err := decodeJSON("list aspsps", items, &out); err != nil {
+		return nil, err
 	}
 
 	return out, nil

@@ -264,8 +264,8 @@ func (c *Client) GetAccountDetails(ctx context.Context, accountUID string) (*Acc
 	}
 
 	var out AccountDetails
-	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("enablebanking: get account details: decode response: %w", err)
+	if err := decodeJSON("get account details", body, &out); err != nil {
+		return nil, err
 	}
 
 	return &out, nil
@@ -286,12 +286,12 @@ func (c *Client) GetBalances(ctx context.Context, accountUID string) ([]Balance,
 
 	items, err := balanceItems(body)
 	if err != nil {
-		return nil, fmt.Errorf("enablebanking: get balances: decode response: %w", err)
+		return nil, decodeError("get balances", err)
 	}
 
 	var elements []json.RawMessage
-	if err := json.Unmarshal(items, &elements); err != nil {
-		return nil, fmt.Errorf("enablebanking: get balances: decode response: %w", err)
+	if err := decodeJSON("get balances", items, &elements); err != nil {
+		return nil, err
 	}
 
 	var out []Balance
@@ -303,8 +303,8 @@ func (c *Client) GetBalances(ctx context.Context, accountUID string) ([]Balance,
 		}
 
 		var b Balance
-		if err := json.Unmarshal(element, &b); err != nil {
-			return nil, fmt.Errorf("enablebanking: get balances: decode response: %w", err)
+		if err := decodeJSON("get balances", element, &b); err != nil {
+			return nil, err
 		}
 
 		out = append(out, b)

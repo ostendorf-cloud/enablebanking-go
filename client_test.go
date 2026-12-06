@@ -6,6 +6,7 @@ package enablebanking
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -519,6 +520,144 @@ func TestDoRejectsUndecodableSuccessBody(t *testing.T) {
 
 	if err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out); err == nil {
 		t.Fatal("expected a decode error")
+	}
+}
+
+func TestDecodeErrorsCarryNoBody(t *testing.T) {
+	t.Parallel()
+
+	const marker = "Ωmarker"
+
+	tests := []struct {
+		name string
+		body string
+		call func(c *Client) error
+	}{
+		{
+			name: "shared path syntax error",
+			body: `{"a": ` + marker + `}`,
+			call: func(c *Client) error {
+				var out map[string]any
+
+				return c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out)
+			},
+		},
+		{
+			name: "shared path type error",
+			body: `{"n": "` + marker + `"}`,
+			call: func(c *Client) error {
+				var out struct {
+					N int `json:"n"`
+				}
+
+				return c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out)
+			},
+		},
+		{
+			name: "html body",
+			body: `<html>` + marker + `</html>`,
+			call: func(c *Client) error {
+				var out map[string]any
+
+				return c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out)
+			},
+		},
+		{
+			name: "aspsps wrong element type",
+			body: `["` + marker + `"]`,
+			call: func(c *Client) error {
+				_, err := c.ListASPSPs(context.Background(), ListASPSPsOptions{})
+
+				return err
+			},
+		},
+		{
+			name: "aspsps wrapper of wrong type",
+			body: `{"aspsps": "` + marker + `"}`,
+			call: func(c *Client) error {
+				_, err := c.ListASPSPs(context.Background(), ListASPSPsOptions{})
+
+				return err
+			},
+		},
+		{
+			name: "account details of wrong type",
+			body: `"` + marker + `"`,
+			call: func(c *Client) error {
+				_, err := c.GetAccountDetails(context.Background(), "uid")
+
+				return err
+			},
+		},
+		{
+			name: "balances wrapper of wrong type",
+			body: `{"balances": "` + marker + `"}`,
+			call: func(c *Client) error {
+				_, err := c.GetBalances(context.Background(), "uid")
+
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.body))
+			}))
+
+			err := tt.call(c)
+			if !errors.Is(err, ErrInvalidResponse) {
+				t.Fatalf("error = %v, want ErrInvalidResponse", err)
+			}
+
+			for _, leak := range []string{"Ω", "marker", "invalid character", "cannot unmarshal"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("error text carries %q: %s", leak, err)
+				}
+			}
+		})
+	}
+}
+
+func TestDecodeErrorText(t *testing.T) {
+	t.Parallel()
+
+	var syntaxOut map[string]any
+
+	syntaxErr := json.Unmarshal([]byte(`{"a": x}`), &syntaxOut)
+
+	var typeOut struct {
+		N int `json:"n"`
+	}
+
+	typeErr := json.Unmarshal([]byte(`{"n": "x"}`), &typeOut)
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "syntax error", err: syntaxErr, want: "enablebanking: invalid response: op: decode response: malformed JSON at offset 7"},
+		{name: "type error", err: typeErr, want: "enablebanking: invalid response: op: decode response: unexpected value type at offset 9"},
+		{name: "other error", err: errors.New("value-marker"), want: "enablebanking: invalid response: op: decode response: unexpected shape"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := decodeError("op", tt.err)
+			if !errors.Is(err, ErrInvalidResponse) {
+				t.Fatalf("error = %v, want ErrInvalidResponse", err)
+			}
+
+			if got := err.Error(); got != tt.want {
+				t.Errorf("text = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
