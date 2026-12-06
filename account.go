@@ -7,8 +7,30 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"time"
+)
+
+// BalanceType is the vendor code of a balance, for example "CLBD". Unknown codes pass through
+// unchanged.
+type BalanceType string
+
+// The balance codes the API documents.
+const (
+	BalanceClosingAvailable       BalanceType = "CLAV"
+	BalanceClosingBooked          BalanceType = "CLBD"
+	BalanceForwardAvailable       BalanceType = "FWAV"
+	BalanceInformation            BalanceType = "INFO"
+	BalanceInterimAvailable       BalanceType = "ITAV"
+	BalanceInterimBooked          BalanceType = "ITBD"
+	BalanceOpeningAvailable       BalanceType = "OPAV"
+	BalanceOpeningBooked          BalanceType = "OPBD"
+	BalanceOther                  BalanceType = "OTHR"
+	BalancePreviouslyClosedBooked BalanceType = "PRCD"
+	BalanceValueDated             BalanceType = "VALU"
+	BalanceExpected               BalanceType = "XPCD"
 )
 
 // AccountDetails describes one account. Every field is optional in the API. It is decode only
@@ -128,6 +150,100 @@ func rawString(raw json.RawMessage) (string, bool) {
 	return s, true
 }
 
+// Balance is one balance of an account. It is decode only and has no MarshalJSON.
+type Balance struct {
+	Name   string
+	Amount Amount
+	Type   BalanceType
+
+	// CreditDebitIndicator is CRDT or DBIT when the bank sends it. The API does not document it
+	// on a balance, so it is usually empty.
+	CreditDebitIndicator string
+
+	// ReferenceDate is the date the balance refers to, at midnight UTC. It is zero when absent or
+	// unreadable.
+	ReferenceDate time.Time
+
+	// LastChangeDateTime is zero when absent or unreadable.
+	LastChangeDateTime time.Time
+
+	// Raw is the JSON of the object as the API sent it, for fields this type does not cover.
+	Raw json.RawMessage `json:"-"`
+}
+
+type balanceWire struct {
+	Name                 string          `json:"name"`
+	Amount               Amount          `json:"balance_amount"`
+	Type                 string          `json:"balance_type"`
+	CreditDebitIndicator string          `json:"credit_debit_indicator"`
+	ReferenceDate        json.RawMessage `json:"reference_date"`
+	LastChangeDateTime   json.RawMessage `json:"last_change_date_time"`
+}
+
+// UnmarshalJSON decodes one balance and keeps its raw JSON. A date or time the decoder cannot
+// read leaves the field zero.
+func (b *Balance) UnmarshalJSON(data []byte) error {
+	var w balanceWire
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+
+	ref, _ := rawString(w.ReferenceDate)
+	changed, _ := rawString(w.LastChangeDateTime)
+
+	*b = Balance{
+		Name:                 w.Name,
+		Amount:               w.Amount,
+		Type:                 BalanceType(w.Type),
+		CreditDebitIndicator: w.CreditDebitIndicator,
+		ReferenceDate:        parseBalanceDate(ref),
+		LastChangeDateTime:   parseBalanceTime(changed),
+		Raw:                  append(json.RawMessage(nil), data...),
+	}
+
+	return nil
+}
+
+// parseBalanceTime reads a date time. It accepts RFC 3339, an offset without a colon and no
+// offset at all, which counts as UTC. An unreadable value gives the zero time.
+func parseBalanceTime(s string) time.Time {
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05.999999999-0700",
+		"2006-01-02T15:04:05.999999999",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+
+	return time.Time{}
+}
+
+// parseBalanceDate reads a date. A full date time is accepted and kept as is. An unreadable
+// value gives the zero time.
+func parseBalanceDate(s string) time.Time {
+	if t, err := time.Parse(time.DateOnly, s); err == nil {
+		return t
+	}
+
+	return parseBalanceTime(s)
+}
+
+// PickBalance returns the first balance whose type matches the types, trying the types in order
+// of preference. It reports false when no balance matches or no type is given.
+func PickBalance(bs []Balance, types ...BalanceType) (Balance, bool) {
+	for _, want := range types {
+		for _, b := range bs {
+			if b.Type == want {
+				return b, true
+			}
+		}
+	}
+
+	return Balance{}, false
+}
+
 // GetAccountDetails returns the details of an account. The uid is the account uid from the
 // session, not the identification hash.
 func (c *Client) GetAccountDetails(ctx context.Context, accountUID string) (*AccountDetails, error) {
@@ -153,4 +269,73 @@ func (c *Client) GetAccountDetails(ctx context.Context, accountUID string) (*Acc
 	}
 
 	return &out, nil
+}
+
+// GetBalances returns the balances of an account. The uid is the account uid from the session.
+func (c *Client) GetBalances(ctx context.Context, accountUID string) ([]Balance, error) {
+	if accountUID == "" {
+		return nil, invalidField("account uid")
+	}
+
+	var body json.RawMessage
+
+	err := c.do(ctx, call{op: "get balances", method: http.MethodGet, segments: []string{"accounts", accountUID, "balances"}}, &body)
+	if err != nil {
+		return nil, err
+	}
+
+	items, err := balanceItems(body)
+	if err != nil {
+		return nil, fmt.Errorf("enablebanking: get balances: decode response: %w", err)
+	}
+
+	var elements []json.RawMessage
+	if err := json.Unmarshal(items, &elements); err != nil {
+		return nil, fmt.Errorf("enablebanking: get balances: decode response: %w", err)
+	}
+
+	var out []Balance
+
+	for _, element := range elements {
+		// A null element is no balance. Skip it instead of yielding a zero Balance.
+		if bytes.Equal(bytes.TrimSpace(element), []byte("null")) {
+			continue
+		}
+
+		var b Balance
+		if err := json.Unmarshal(element, &b); err != nil {
+			return nil, fmt.Errorf("enablebanking: get balances: decode response: %w", err)
+		}
+
+		out = append(out, b)
+	}
+
+	return out, nil
+}
+
+// balanceItems returns the JSON array of balances in a response body. The documented shape is an
+// object with a "balances" array. A top level array is accepted too.
+func balanceItems(body []byte) (json.RawMessage, error) {
+	body = bytes.TrimSpace(body)
+
+	switch {
+	case len(body) == 0, bytes.Equal(body, []byte("null")):
+		return json.RawMessage("[]"), nil
+	case body[0] == '[':
+		return body, nil
+	}
+
+	var wrapper struct {
+		Balances json.RawMessage `json:"balances"`
+	}
+
+	if err := json.Unmarshal(body, &wrapper); err != nil {
+		return nil, err
+	}
+
+	if len(wrapper.Balances) == 0 {
+		return nil, errors.New("no balances array")
+	}
+
+	return wrapper.Balances, nil
 }
