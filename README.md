@@ -10,12 +10,9 @@ Go client for the Enable Banking API.
 - Returns typed errors you test with `errors.Is` and `errors.As`.
 - Holds no state. It has no storage, no scheduler and no HTTP handler for the callback.
 
-## Status
-
-- The module is `v0.x`. The API may change.
-- It stays below `v1` until both consumers ran against the sandbox and one real bank each.
-
 ## Install
+
+- The module needs Go 1.27.
 
 ```sh
 go get github.com/ostendorf-cloud/enablebanking-go
@@ -23,7 +20,8 @@ go get github.com/ostendorf-cloud/enablebanking-go
 
 ## Use
 
-The snippets share `ctx`, `appID`, `pemBytes` and `err`. Check `err` after every call.
+The snippets share `ctx`, `appID`, `pemBytes`, `state`, `code` and `err`. Check `err` after every
+call.
 
 ### Build the client
 
@@ -40,7 +38,10 @@ client, err := enablebanking.New(signer,
 ### Find a bank and start the authorisation
 
 - `ValidUntil` must not exceed now plus `ASPSP.MaximumConsentValidity`.
-- `State` is returned unchanged on the redirect. Use an unguessable value and compare it.
+  Per the vendor reference, not verified against the live API.
+- `State` comes back unchanged as a query parameter on the redirect.
+  Per the vendor reference, not verified against the live API.
+- Use an unguessable `State` and compare it on return.
 
 ```go
 banks, err := client.ListASPSPs(ctx, enablebanking.ListASPSPsOptions{Country: "DE"})
@@ -52,22 +53,22 @@ auth, err := client.StartAuth(ctx, enablebanking.StartAuthRequest{
     RedirectURL: "https://app.example.com/callback",
     ValidUntil:  time.Now().Add(30 * 24 * time.Hour),
 })
-// Send the user to auth.URL.
+fmt.Println("send the user to", auth.URL)
 ```
 
 ### Create the session
 
 - The caller owns the callback handler. The module has none.
-- The bank redirects the user to `RedirectURL` with a `code` query parameter.
-- The code is a secret and valid once.
+- The handler reads the authorisation code from the redirect and passes it to `CreateSession`.
 
 ```go
 session, err := client.CreateSession(ctx, code)
 
-expires := session.ValidUntil // consent expiry, zero when unknown
+fmt.Println(session.ValidUntil.Format(time.DateOnly)) // consent expiry, zero when unknown
 uid := session.Accounts[0].UID
 ```
 
+- `Session.Accounts` can be empty. `AccountUIDs` holds the account ids then.
 - Store `session.ID` like a credential.
 - Store `ValidUntil` to warn the user before the consent ends.
 
@@ -75,6 +76,7 @@ uid := session.Accounts[0].UID
 
 ```go
 details, err := client.GetAccountDetails(ctx, uid)
+fmt.Println(details.Currency)
 
 balances, err := client.GetBalances(ctx, uid)
 balance, ok := enablebanking.PickBalance(balances,
@@ -104,10 +106,18 @@ for tx, err := range client.Transactions(ctx, req) {
 `GetTransactions` fetches one page. Follow `ContinuationKey` yourself for control over paging.
 
 ```go
-page, err := client.GetTransactions(ctx, req)
-for err == nil && page.ContinuationKey != "" {
+for {
+    page, err := client.GetTransactions(ctx, req)
+    if err != nil {
+        return err
+    }
+    for _, tx := range page.Transactions {
+        fmt.Println(tx.Amount.Value)
+    }
+    if page.ContinuationKey == "" {
+        break
+    }
     req.ContinuationKey = page.ContinuationKey
-    page, err = client.GetTransactions(ctx, req)
 }
 ```
 
@@ -133,7 +143,8 @@ Test a kind with `errors.Is`. Never match on error text.
 | `ErrContinuationLoop` | The API kept offering a next page without end. |
 
 - `RetryAfter` comes from the `Retry-After` header, and is six hours when the response has none.
-- Plan for about four syncs per day per account to stay below the bank rate limits.
+- The consumers plan for about four syncs per day per account. This is a planning figure.
+  The bank and the vendor set the real limit. It is not verified here.
 - `ErrInvalidRequest`, `ErrInvalidResponse` and `ErrContinuationLoop` are not `APIError` values.
 
 ```go
@@ -157,7 +168,7 @@ case errors.As(err, &apiErr):
 - Banks and sandboxes do not honour every date or status filter. Check dates and status of each
   transaction.
 - Response fields are modelled from the vendor reference. They have not run against the live API.
-  `Raw` holds the original JSON of every response object.
+  `Raw` holds the original JSON of every top level response type.
 - Money values are decimal strings in `Amount.Value`. Parse them with a decimal type.
 
 ## Configuration
@@ -172,7 +183,7 @@ case errors.As(err, &apiErr):
 | `WithLogger` | `slog` logger | discards everything |
 | `WithTokenTTL` | Lifetime of the JWTs, at most 24 hours | one hour |
 
-- Sandbox applications use the same host as production.
+- Whether sandbox applications use another host is not verified here. Set `WithBaseURL` if they do.
 
 ## Development
 
@@ -186,7 +197,8 @@ task --list
 
 - `release-me` opens a release pull request from the Conventional Commits on `main`.
 - Merging it tags the version. The module is released by tag only.
+- Versions below 1.0 may change the API. See the tags for the current version.
 
 ## License
 
-Apache-2.0, see `LICENSE`.
+Apache-2.0, see [LICENSE](LICENSE).
