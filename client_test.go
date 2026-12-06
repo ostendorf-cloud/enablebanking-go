@@ -133,6 +133,11 @@ func TestWithBaseURL(t *testing.T) {
 		{name: "no host", raw: "https:///" + marker, wantErr: true},
 		{name: "userinfo", raw: "https://user:" + marker + "@api.example.com", wantErr: true},
 		{name: "user without password", raw: "https://" + marker + "@api.example.com", wantErr: true},
+		{name: "query", raw: "https://api.example.com/?k=" + marker, wantErr: true},
+		{name: "empty query marker", raw: "https://api.example.com/?", wantErr: true},
+		{name: "fragment", raw: "https://api.example.com/#" + marker, wantErr: true},
+		{name: "empty fragment marker", raw: "https://api.example.com/#", wantErr: true},
+		{name: "loopback with query", raw: "http://127.0.0.1:8080/?k=" + marker, wantErr: true},
 		{name: "unparsable", raw: "https://[::1/" + marker, wantErr: true},
 	}
 

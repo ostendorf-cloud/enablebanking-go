@@ -52,11 +52,12 @@ type Option func(*Client) error
 
 // WithBaseURL sets the base URL, for example the URL of an httptest server. The scheme must be
 // https. Plain http is accepted only for a loopback host: 127.0.0.1, ::1 or localhost. A URL
-// with user information is rejected.
+// with user information, a query or a fragment is rejected.
 func WithBaseURL(raw string) Option {
 	return func(c *Client) error {
 		u, err := url.Parse(raw)
-		if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil {
+		if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil ||
+			strings.ContainsAny(raw, "?#") {
 			return errors.New("enablebanking: invalid base URL")
 		}
 
