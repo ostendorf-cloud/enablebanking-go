@@ -122,6 +122,41 @@ func TestRateLimitWaitHint(t *testing.T) {
 	}
 }
 
+func TestAPIErrorTextCode(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		code string
+		want string
+	}{
+		{name: "code shape", code: "ASPSP_ERROR", want: "enablebanking: op: status 400 ASPSP_ERROR"},
+		{name: "empty", code: "", want: "enablebanking: op: status 400"},
+		{name: "text with newline", code: "BAD\nline two with text", want: "enablebanking: op: status 400"},
+		{name: "lower case", code: "bad_code", want: "enablebanking: op: status 400"},
+		{name: "leading digit", code: "1BAD", want: "enablebanking: op: status 400"},
+		{name: "trailing newline", code: "BAD\n", want: "enablebanking: op: status 400"},
+		{name: "longest", code: "A" + strings.Repeat("B", 63), want: "enablebanking: op: status 400 A" + strings.Repeat("B", 63)},
+		{name: "too long", code: "A" + strings.Repeat("B", 64), want: "enablebanking: op: status 400"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := &APIError{Op: "op", Status: 400, Code: tt.code}
+
+			if got := err.Error(); got != tt.want {
+				t.Errorf("text = %q, want %q", got, tt.want)
+			}
+
+			if err.Code != tt.code {
+				t.Errorf("Code = %q, want the raw value %q", err.Code, tt.code)
+			}
+		})
+	}
+}
+
 func TestAPIErrorTextOmitsDetail(t *testing.T) {
 	t.Parallel()
 

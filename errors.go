@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 )
@@ -73,11 +74,15 @@ type APIError struct {
 	RetryAfter time.Duration
 }
 
+// codePattern is the shape of an API error code. Any other value stays out of the error text.
+var codePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
 // Error implements error. The text carries the operation, status and code, never the message
-// or the detail, since both can echo identifiers.
+// or the detail, since both can echo identifiers. The code appears only when it has the shape of
+// an API error code. The Code field keeps the raw value.
 func (e *APIError) Error() string {
 	text := fmt.Sprintf("enablebanking: %s: status %d", e.Op, e.Status)
-	if e.Code != "" {
+	if codePattern.MatchString(e.Code) {
 		text += " " + e.Code
 	}
 
