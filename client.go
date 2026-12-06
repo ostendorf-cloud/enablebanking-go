@@ -1,0 +1,323 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+package enablebanking
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ProductionURL is the base URL of the Enable Banking API. Sandbox applications use the same
+// host, see the vendor documentation. Point WithBaseURL elsewhere for a test server.
+const ProductionURL = "https://api.enablebanking.com"
+
+// maxResponseBytes bounds what the client reads from one response.
+const maxResponseBytes = 32 << 20
+
+// TokenSource creates the bearer token for a request. *Signer implements it.
+type TokenSource interface {
+	Token(ttl time.Duration) (string, error)
+}
+
+// Client talks to the Enable Banking API. It holds no state beyond a cached token. It is safe
+// for concurrent use.
+type Client struct {
+	baseURL   *url.URL
+	http      *http.Client
+	tokens    TokenSource
+	tokenTTL  time.Duration
+	logger    *slog.Logger
+	userAgent string
+	now       func() time.Time
+
+	mu           sync.Mutex
+	token        string
+	tokenRefresh time.Time
+}
+
+// Option configures a Client.
+type Option func(*Client) error
+
+// WithBaseURL sets the base URL, for example the URL of an httptest server.
+func WithBaseURL(raw string) Option {
+	return func(c *Client) error {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return fmt.Errorf("enablebanking: invalid base URL %q", raw)
+		}
+
+		c.baseURL = u
+
+		return nil
+	}
+}
+
+// WithHTTPClient sets the HTTP client. The default is a client with a 30 second timeout.
+func WithHTTPClient(h *http.Client) Option {
+	return func(c *Client) error {
+		if h == nil {
+			return errors.New("enablebanking: nil HTTP client")
+		}
+
+		c.http = h
+
+		return nil
+	}
+}
+
+// WithLogger sets a logger. The client logs the operation, status and duration of each call
+// and never a token, an identifier or a body. The default discards everything.
+func WithLogger(l *slog.Logger) Option {
+	return func(c *Client) error {
+		if l == nil {
+			return errors.New("enablebanking: nil logger")
+		}
+
+		c.logger = l
+
+		return nil
+	}
+}
+
+// WithTokenTTL sets the lifetime of the tokens the client asks for. It is at most MaxTokenTTL.
+func WithTokenTTL(ttl time.Duration) Option {
+	return func(c *Client) error {
+		if ttl <= 0 || ttl > MaxTokenTTL {
+			return fmt.Errorf("%w: %s", ErrInvalidTTL, ttl)
+		}
+
+		c.tokenTTL = ttl
+
+		return nil
+	}
+}
+
+// New returns a Client that authenticates with tokens from the source.
+func New(tokens TokenSource, opts ...Option) (*Client, error) {
+	if tokens == nil {
+		return nil, errors.New("enablebanking: nil token source")
+	}
+
+	base, err := url.Parse(ProductionURL)
+	if err != nil {
+		return nil, fmt.Errorf("enablebanking: parse default base URL: %w", err)
+	}
+
+	c := &Client{
+		baseURL:   base,
+		http:      &http.Client{Timeout: 30 * time.Second},
+		tokens:    tokens,
+		tokenTTL:  DefaultTokenTTL,
+		logger:    slog.New(slog.DiscardHandler),
+		userAgent: "enablebanking-go",
+		now:       time.Now,
+	}
+
+	for _, opt := range opts {
+		if err := opt(c); err != nil {
+			return nil, err
+		}
+	}
+
+	return c, nil
+}
+
+// call describes one request.
+type call struct {
+	// op names the operation in errors and logs. It is a fixed text, never user data.
+	op     string
+	method string
+	// segments is the path below the base URL, one element per segment.
+	segments []string
+	query    url.Values
+	body     any
+}
+
+// do sends the request and decodes a success response into out, when out is not nil.
+func (c *Client) do(ctx context.Context, cl call, out any) error {
+	started := c.now()
+
+	status, err := c.send(ctx, cl, out)
+
+	c.logger.LogAttrs(ctx, slog.LevelDebug, "enablebanking request",
+		slog.String("op", cl.op),
+		slog.Int("status", status),
+		slog.Duration("duration", c.now().Sub(started)),
+		slog.Bool("ok", err == nil),
+	)
+
+	return err
+}
+
+func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
+	req, err := c.newRequest(ctx, cl)
+	if err != nil {
+		return 0, err
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		// The error of net/http names the URL, which can carry identifiers. Keep the cause
+		// but drop the URL.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+
+		return 0, fmt.Errorf("enablebanking: %s: %w", cl.op, err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return resp.StatusCode, fmt.Errorf("enablebanking: %s: read response: %w", cl.op, err)
+	}
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		c.dropToken(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return resp.StatusCode, newAPIError(cl.op, resp, body)
+	}
+
+	// An empty success body, for example a 204, has nothing to decode.
+	if out == nil || len(bytes.TrimSpace(body)) == 0 {
+		return resp.StatusCode, nil
+	}
+
+	if err := json.Unmarshal(body, out); err != nil {
+		// The decoder error names no body content for syntax errors, but an UnmarshalTypeError
+		// names a field. Neither carries a value.
+		return resp.StatusCode, fmt.Errorf("enablebanking: %s: decode response: %w", cl.op, err)
+	}
+
+	return resp.StatusCode, nil
+}
+
+func (c *Client) newRequest(ctx context.Context, cl call) (*http.Request, error) {
+	for _, s := range cl.segments {
+		if s == "" || s == "." || s == ".." || strings.ContainsAny(s, "/?#") {
+			return nil, fmt.Errorf("enablebanking: %s: invalid path segment", cl.op)
+		}
+	}
+
+	// JoinPath treats its elements as escaped. Escape each segment so it stays one literal
+	// path element.
+	escaped := make([]string, len(cl.segments))
+	for i, s := range cl.segments {
+		escaped[i] = url.PathEscape(s)
+	}
+
+	u := c.baseURL.JoinPath(escaped...)
+	if len(cl.query) > 0 {
+		u.RawQuery = cl.query.Encode()
+	}
+
+	var body io.Reader
+
+	if cl.body != nil {
+		data, err := json.Marshal(cl.body)
+		if err != nil {
+			return nil, fmt.Errorf("enablebanking: %s: encode request: %w", cl.op, err)
+		}
+
+		body = bytes.NewReader(data)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, cl.method, u.String(), body)
+	if err != nil {
+		return nil, fmt.Errorf("enablebanking: %s: build request: %w", cl.op, err)
+	}
+
+	token, err := c.bearer()
+	if err != nil {
+		return nil, fmt.Errorf("enablebanking: %s: create token: %w", cl.op, err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
+
+	if cl.body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	return req, nil
+}
+
+// bearer returns a cached token and signs a new one once half of its lifetime has passed.
+func (c *Client) bearer() (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.token != "" && c.now().Before(c.tokenRefresh) {
+		return c.token, nil
+	}
+
+	token, err := c.tokens.Token(c.tokenTTL)
+	if err != nil {
+		return "", err
+	}
+
+	c.token = token
+	c.tokenRefresh = c.now().Add(c.tokenTTL / 2)
+
+	return token, nil
+}
+
+// dropToken forgets the cached token, so the next call signs a new one. It does nothing when
+// the cache already holds a newer token than the one the failed request used.
+func (c *Client) dropToken(used string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.token == used {
+		c.token = ""
+	}
+}
+
+// errorBody is the JSON error body of the API. The API documents detail as any type.
+type errorBody struct {
+	Message string          `json:"message"`
+	Error   string          `json:"error"`
+	Detail  json.RawMessage `json:"detail"`
+}
+
+func newAPIError(op string, resp *http.Response, body []byte) *APIError {
+	e := &APIError{Op: op, Status: resp.StatusCode}
+
+	var parsed errorBody
+	if json.Unmarshal(body, &parsed) == nil {
+		e.Code = parsed.Error
+		e.Message = parsed.Message
+
+		// Only a string detail is kept. An object or list detail is dropped.
+		var detail string
+		if json.Unmarshal(parsed.Detail, &detail) == nil {
+			e.Detail = detail
+		}
+	}
+
+	if errors.Is(e, ErrRateLimited) {
+		if wait, ok := retryAfter(resp.Header.Get("Retry-After")); ok {
+			e.RetryAfter = wait
+		} else {
+			e.RetryAfter = DefaultRateLimitWait
+		}
+	}
+
+	return e
+}
