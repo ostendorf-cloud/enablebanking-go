@@ -6,6 +6,7 @@ package enablebanking
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -405,9 +406,10 @@ func (c *Client) Transactions(ctx context.Context, req TransactionsRequest) iter
 			return
 		}
 
-		seen := map[string]struct{}{}
+		// The guard keeps a digest of each key, never the key.
+		seen := map[[sha256.Size]byte]struct{}{}
 		if req.ContinuationKey != "" {
-			seen[req.ContinuationKey] = struct{}{}
+			seen[sha256.Sum256([]byte(req.ContinuationKey))] = struct{}{}
 		}
 
 		for pages := 0; ; pages++ {
@@ -440,13 +442,14 @@ func (c *Client) Transactions(ctx context.Context, req TransactionsRequest) iter
 				return
 			}
 
-			if _, ok := seen[page.ContinuationKey]; ok {
+			digest := sha256.Sum256([]byte(page.ContinuationKey))
+			if _, ok := seen[digest]; ok {
 				yield(Transaction{}, fmt.Errorf("enablebanking: get transactions: %w", ErrContinuationLoop))
 
 				return
 			}
 
-			seen[page.ContinuationKey] = struct{}{}
+			seen[digest] = struct{}{}
 			req.ContinuationKey = page.ContinuationKey
 		}
 	}
