@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,8 +19,8 @@ import (
 	"time"
 )
 
-// ProductionURL is the base URL of the Enable Banking API. Sandbox applications use the same
-// host, see the vendor documentation. Point WithBaseURL elsewhere for a test server.
+// ProductionURL is the base URL of the Enable Banking API. Whether sandbox applications use
+// another host is not verified. Point WithBaseURL elsewhere for a test server.
 const ProductionURL = "https://api.enablebanking.com"
 
 // maxResponseBytes bounds what the client reads from one response.
@@ -31,7 +32,7 @@ type TokenSource interface {
 }
 
 // Client talks to the Enable Banking API. It holds no state beyond a cached token. It is safe
-// for concurrent use.
+// for concurrent use. A zero Client is not usable, create one with New.
 type Client struct {
 	baseURL   *url.URL
 	http      *http.Client
@@ -49,12 +50,25 @@ type Client struct {
 // Option configures a Client.
 type Option func(*Client) error
 
-// WithBaseURL sets the base URL, for example the URL of an httptest server.
+// WithBaseURL sets the base URL, for example the URL of an httptest server. The scheme must be
+// https. Plain http is accepted only for a loopback host: 127.0.0.1, ::1 or localhost. A URL
+// with user information, a query or a fragment is rejected.
 func WithBaseURL(raw string) Option {
 	return func(c *Client) error {
 		u, err := url.Parse(raw)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			return fmt.Errorf("enablebanking: invalid base URL %q", raw)
+		if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil ||
+			strings.ContainsAny(raw, "?#") {
+			return errors.New("enablebanking: invalid base URL")
+		}
+
+		switch u.Scheme {
+		case "https":
+		case "http":
+			if !isLoopbackHost(u.Hostname()) {
+				return errors.New("enablebanking: invalid base URL: http is allowed for a loopback host only")
+			}
+		default:
+			return errors.New("enablebanking: invalid base URL: scheme must be https")
 		}
 
 		c.baseURL = u
@@ -63,7 +77,13 @@ func WithBaseURL(raw string) Option {
 	}
 }
 
-// WithHTTPClient sets the HTTP client. The default is a client with a 30 second timeout.
+func isLoopbackHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
+}
+
+// WithHTTPClient sets the HTTP client. The default is a client with a 30 second timeout that
+// does not follow redirects. A client passed here should not follow them either: set its
+// CheckRedirect to return http.ErrUseLastResponse, so a 3xx response comes back as an APIError.
 func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) error {
 		if h == nil {
@@ -90,10 +110,11 @@ func WithLogger(l *slog.Logger) Option {
 	}
 }
 
-// WithTokenTTL sets the lifetime of the tokens the client asks for. It is at most MaxTokenTTL.
+// WithTokenTTL sets the lifetime of the tokens the client asks for. It is at least one second and
+// at most MaxTokenTTL.
 func WithTokenTTL(ttl time.Duration) Option {
 	return func(c *Client) error {
-		if ttl <= 0 || ttl > MaxTokenTTL {
+		if ttl < minTokenTTL || ttl > MaxTokenTTL {
 			return fmt.Errorf("%w: %s", ErrInvalidTTL, ttl)
 		}
 
@@ -115,8 +136,12 @@ func New(tokens TokenSource, opts ...Option) (*Client, error) {
 	}
 
 	c := &Client{
-		baseURL:   base,
-		http:      &http.Client{Timeout: 30 * time.Second},
+		baseURL: base,
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// A redirect is returned as it is, so it surfaces as an APIError.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		tokens:    tokens,
 		tokenTTL:  DefaultTokenTTL,
 		logger:    slog.New(slog.DiscardHandler),
@@ -168,21 +193,14 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// The error of net/http names the URL, which can carry identifiers. Keep the cause
-		// but drop the URL.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-
-		return 0, fmt.Errorf("enablebanking: %s: %w", cl.op, err)
+		return 0, transportError(cl.op, err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return resp.StatusCode, fmt.Errorf("enablebanking: %s: read response: %w", cl.op, err)
+		return resp.StatusCode, transportError(cl.op, err)
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -190,7 +208,7 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return resp.StatusCode, newAPIError(cl.op, resp, body)
+		return resp.StatusCode, newAPIError(cl.op, resp, body, c.now())
 	}
 
 	// An empty success body, for example a 204, has nothing to decode.
@@ -198,14 +216,69 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 		return resp.StatusCode, nil
 	}
 
-	if err := json.Unmarshal(body, out); err != nil {
-		// The decoder error names no body content for syntax errors, but an UnmarshalTypeError
-		// names a field. Neither carries a value.
-		return resp.StatusCode, fmt.Errorf("enablebanking: %s: decode response: %w", cl.op, err)
+	if err := decodeJSON(cl.op, body, out); err != nil {
+		return resp.StatusCode, err
 	}
 
 	return resp.StatusCode, nil
 }
+
+// decodeJSON decodes data into out. A failure gives a fixed text and wraps ErrInvalidResponse.
+func decodeJSON(op string, data []byte, out any) error {
+	if err := json.Unmarshal(data, out); err != nil {
+		return decodeError(op, err)
+	}
+
+	return nil
+}
+
+// decodeError maps an error of the JSON decoder to a text without any byte of the body. The
+// decoder names the offending character in a syntax error, and a custom unmarshaller can name a
+// value, so the cause is dropped and only the kind and the offset stay.
+func decodeError(op string, err error) error {
+	var (
+		syntaxErr *json.SyntaxError
+		typeErr   *json.UnmarshalTypeError
+	)
+
+	switch {
+	case errors.As(err, &syntaxErr):
+		return fmt.Errorf("%w: %s: decode response: malformed JSON at offset %d", ErrInvalidResponse, op, syntaxErr.Offset)
+	case errors.As(err, &typeErr):
+		return fmt.Errorf("%w: %s: decode response: unexpected value type at offset %d", ErrInvalidResponse, op, typeErr.Offset)
+	default:
+		return fmt.Errorf("%w: %s: decode response: unexpected shape", ErrInvalidResponse, op)
+	}
+}
+
+// transportError wraps an error of http.Client.Do. The error of net/http names the URL, which can
+// carry identifiers, and a protocol error can quote bytes of the response. Only the texts of
+// context and network errors are kept. Every other cause gets a fixed text and stays reachable
+// through errors.Is and errors.As.
+func transportError(op string, err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+
+	var opErr *net.OpError
+
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &opErr) {
+		return fmt.Errorf("enablebanking: %s: %w", op, err)
+	}
+
+	return &opaqueError{text: "enablebanking: " + op + ": request failed", cause: err}
+}
+
+// opaqueError carries a fixed text and keeps its cause for errors.Is and errors.As.
+type opaqueError struct {
+	text  string
+	cause error
+}
+
+func (e *opaqueError) Error() string { return e.text }
+
+func (e *opaqueError) Unwrap() error { return e.cause }
 
 func (c *Client) newRequest(ctx context.Context, cl call) (*http.Request, error) {
 	for _, s := range cl.segments {
@@ -296,7 +369,7 @@ type errorBody struct {
 	Detail  json.RawMessage `json:"detail"`
 }
 
-func newAPIError(op string, resp *http.Response, body []byte) *APIError {
+func newAPIError(op string, resp *http.Response, body []byte, now time.Time) *APIError {
 	e := &APIError{Op: op, Status: resp.StatusCode}
 
 	var parsed errorBody
@@ -312,7 +385,7 @@ func newAPIError(op string, resp *http.Response, body []byte) *APIError {
 	}
 
 	if errors.Is(e, ErrRateLimited) {
-		if wait, ok := retryAfter(resp.Header.Get("Retry-After")); ok {
+		if wait, ok := retryAfter(resp.Header.Get("Retry-After"), now); ok {
 			e.RetryAfter = wait
 		} else {
 			e.RetryAfter = DefaultRateLimitWait

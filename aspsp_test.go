@@ -235,6 +235,10 @@ func TestListASPSPsInvalidCountry(t *testing.T) {
 			if !errors.Is(err, ErrInvalidCountry) {
 				t.Fatalf("error = %v, want ErrInvalidCountry", err)
 			}
+
+			if !errors.Is(err, ErrInvalidRequest) {
+				t.Errorf("error = %v, want ErrInvalidRequest too", err)
+			}
 		})
 	}
 

@@ -7,12 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 )
 
 // DefaultRateLimitWait is the wait hint of a rate limit error when the response names none.
-// The vendor FAQ advises waiting about six hours after a bank refused a data fetch.
+// Six hours is the default of this module. The vendor advice behind it is not verified.
 const DefaultRateLimitWait = 6 * time.Hour
 
 // Kinds of failure a caller branches on. Test them with errors.Is, never by string.
@@ -68,16 +69,21 @@ type APIError struct {
 	Message string
 	Detail  string
 
-	// RetryAfter is a wait hint for ErrRateLimited. It comes from a Retry-After header when the
-	// response has one, and is DefaultRateLimitWait otherwise. It is zero for other failures.
+	// RetryAfter is a wait hint for ErrRateLimited. It comes from a Retry-After header, in seconds
+	// or as an HTTP date, and is DefaultRateLimitWait when the response has none, a value that
+	// cannot be read, or a date that is not in the future. It is zero for other failures.
 	RetryAfter time.Duration
 }
 
+// codePattern is the shape of an API error code. Any other value stays out of the error text.
+var codePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
 // Error implements error. The text carries the operation, status and code, never the message
-// or the detail, since both can echo identifiers.
+// or the detail, since both can echo identifiers. The code appears only when it has the shape of
+// an API error code. The Code field keeps the raw value.
 func (e *APIError) Error() string {
 	text := fmt.Sprintf("enablebanking: %s: status %d", e.Op, e.Status)
-	if e.Code != "" {
+	if codePattern.MatchString(e.Code) {
 		text += " " + e.Code
 	}
 
@@ -125,11 +131,26 @@ func (e *APIError) kind() error {
 // maxRetryAfter caps a Retry-After value, so the conversion to a duration cannot overflow.
 const maxRetryAfter = 24 * time.Hour
 
-// retryAfter reads a Retry-After header given in seconds. It returns false for a missing or
-// unusable value.
-func retryAfter(value string) (time.Duration, bool) {
+// retryAfter reads a Retry-After header, given in seconds or as an HTTP date, relative to now. It
+// returns false for a missing or unusable value, a negative number of seconds and a date that is
+// not after now. The caller then uses DefaultRateLimitWait.
+func retryAfter(value string, now time.Time) (time.Duration, bool) {
 	seconds, err := strconv.Atoi(value)
-	if err != nil || seconds < 0 {
+	if err != nil {
+		date, dateErr := http.ParseTime(value)
+		if dateErr != nil {
+			return 0, false
+		}
+
+		wait := date.Sub(now)
+		if wait <= 0 {
+			return 0, false
+		}
+
+		return min(wait, maxRetryAfter), true
+	}
+
+	if seconds < 0 {
 		return 0, false
 	}
 

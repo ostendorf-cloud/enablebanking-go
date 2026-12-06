@@ -46,7 +46,8 @@ type StartAuthRequest struct {
 	ASPSP ASPSPRef
 
 	// State is returned unchanged as a query parameter when the bank redirects the user back.
-	// It is required. Use an unguessable value and compare it on return.
+	// It is required. Use an unguessable value and compare it on return. The behaviour is per the
+	// vendor reference, not verified against the live API.
 	State string
 
 	// RedirectURL is where the bank sends the user back. It must be allowed for the
@@ -54,7 +55,8 @@ type StartAuthRequest struct {
 	RedirectURL string
 
 	// ValidUntil is the end of the consent. It is required, is sent with its UTC offset and
-	// must not exceed now plus ASPSP.MaximumConsentValidity.
+	// must not exceed now plus ASPSP.MaximumConsentValidity. The limit is per the vendor
+	// reference, not verified against the live API.
 	ValidUntil time.Time
 
 	// PSUType is "personal" or "business". The API recommends it. The API validates it.

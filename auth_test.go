@@ -57,6 +57,11 @@ func TestNewSigner(t *testing.T) {
 		t.Fatalf("generate ec key: %v", err)
 	}
 
+	shortKey, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatalf("generate short key: %v", err)
+	}
+
 	garbage := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")})
 
 	wrongType := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)})
@@ -75,6 +80,8 @@ func TestNewSigner(t *testing.T) {
 		{name: "garbage block", appID: "app", pem: garbage, wantErr: true, wantKeyErr: true},
 		{name: "ec key", appID: "app", pem: pkcs8PEM(t, ecKey), wantErr: true, wantKeyErr: true},
 		{name: "wrong block type", appID: "app", pem: wrongType, wantErr: true, wantKeyErr: true},
+		{name: "short pkcs1 key", appID: "app", pem: pkcs1PEM(shortKey), wantErr: true, wantKeyErr: true},
+		{name: "short pkcs8 key", appID: "app", pem: pkcs8PEM(t, shortKey), wantErr: true, wantKeyErr: true},
 		{name: "empty app id", appID: "", pem: pkcs1PEM(rsaKey), wantErr: true, wantAppIDErr: true},
 	}
 

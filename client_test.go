@@ -6,6 +6,7 @@ package enablebanking
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -82,6 +83,80 @@ func TestNewValidatesOptions(t *testing.T) {
 	}
 }
 
+func TestWithTokenTTL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		ttl     time.Duration
+		wantErr bool
+	}{
+		{name: "one second", ttl: time.Second},
+		{name: "maximum", ttl: MaxTokenTTL},
+		{name: "zero", ttl: 0, wantErr: true},
+		{name: "negative", ttl: -time.Minute, wantErr: true},
+		{name: "below one second", ttl: 500 * time.Millisecond, wantErr: true},
+		{name: "over maximum", ttl: MaxTokenTTL + time.Second, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := New(&fakeTokens{}, WithTokenTTL(tt.ttl))
+			if tt.wantErr != errors.Is(err, ErrInvalidTTL) {
+				t.Fatalf("error = %v, wantErr %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestWithBaseURL(t *testing.T) {
+	t.Parallel()
+
+	const marker = "url-marker"
+
+	tests := []struct {
+		name    string
+		raw     string
+		wantErr bool
+	}{
+		{name: "https", raw: "https://api.example.com"},
+		{name: "https with path", raw: "https://api.example.com/v1"},
+		{name: "http ipv4 loopback", raw: "http://127.0.0.1:8080"},
+		{name: "http ipv6 loopback", raw: "http://[::1]:8080"},
+		{name: "http localhost", raw: "http://localhost:8080"},
+		{name: "http other host", raw: "http://" + marker + ".example.com", wantErr: true},
+		{name: "http lookalike host", raw: "http://localhost.example.com/" + marker, wantErr: true},
+		{name: "unknown scheme", raw: "ftp://" + marker + ".example.com", wantErr: true},
+		{name: "no scheme", raw: marker + ".example.com", wantErr: true},
+		{name: "no host", raw: "https:///" + marker, wantErr: true},
+		{name: "userinfo", raw: "https://user:" + marker + "@api.example.com", wantErr: true},
+		{name: "user without password", raw: "https://" + marker + "@api.example.com", wantErr: true},
+		{name: "query", raw: "https://api.example.com/?k=" + marker, wantErr: true},
+		{name: "empty query marker", raw: "https://api.example.com/?", wantErr: true},
+		{name: "fragment", raw: "https://api.example.com/#" + marker, wantErr: true},
+		{name: "empty fragment marker", raw: "https://api.example.com/#", wantErr: true},
+		{name: "loopback with query", raw: "http://127.0.0.1:8080/?k=" + marker, wantErr: true},
+		{name: "unparsable", raw: "https://[::1/" + marker, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := New(&fakeTokens{}, WithBaseURL(tt.raw))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, wantErr %t", err, tt.wantErr)
+			}
+
+			if err != nil && strings.Contains(err.Error(), marker) {
+				t.Errorf("error text carries the URL: %s", err)
+			}
+		})
+	}
+}
+
 func TestDoSendsAuthenticatedJSONRequest(t *testing.T) {
 	t.Parallel()
 
@@ -132,6 +207,125 @@ func TestDoSendsAuthenticatedJSONRequest(t *testing.T) {
 
 	if gotBody != `{"k":"v"}` {
 		t.Errorf("body = %q", gotBody)
+	}
+}
+
+func TestDoDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+
+	const marker = "location-marker"
+
+	tests := []struct {
+		name     string
+		status   int
+		location func(target string) string
+		// wantTransportErr marks a header the HTTP stack itself refuses, before any redirect check.
+		wantTransportErr bool
+	}{
+		{name: "found to other host", status: http.StatusFound, location: func(target string) string { return target + "/" + marker }},
+		{name: "permanent redirect", status: http.StatusPermanentRedirect, location: func(target string) string { return target + "/" + marker }},
+		{name: "see other", status: http.StatusSeeOther, location: func(target string) string { return target + "/" + marker }},
+		{name: "malformed location", status: http.StatusFound, location: func(string) string { return "http://[::1/" + marker + "\x7f" }, wantTransportErr: true},
+		{name: "unparsable location", status: http.StatusFound, location: func(string) string { return "http://[::1/" + marker }, wantTransportErr: true},
+		{name: "relative location", status: http.StatusFound, location: func(string) string { return "/" + marker }},
+		{name: "empty location", status: http.StatusFound, location: func(string) string { return "" }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var followed atomic.Int32
+
+			target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				followed.Add(1)
+			}))
+			t.Cleanup(target.Close)
+
+			c, tokens := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/things" {
+					followed.Add(1)
+				}
+
+				if loc := tt.location(target.URL); loc != "" {
+					w.Header().Set("Location", loc)
+				}
+
+				w.WriteHeader(tt.status)
+			}))
+
+			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"things"}}, nil)
+
+			var apiErr *APIError
+			if tt.wantTransportErr {
+				if err == nil || errors.As(err, &apiErr) {
+					t.Fatalf("error = %v, want a transport error", err)
+				}
+			} else if !errors.As(err, &apiErr) || apiErr.Status != tt.status {
+				t.Fatalf("error = %v, want *APIError with status %d", err, tt.status)
+			}
+
+			if strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), target.URL) {
+				t.Errorf("error text carries the location: %s", err)
+			}
+
+			if got := followed.Load(); got != 0 {
+				t.Errorf("%d follow up requests, want none", got)
+			}
+
+			if got := tokens.calls.Load(); got != 1 {
+				t.Errorf("%d tokens created, want 1", got)
+			}
+		})
+	}
+}
+
+func TestDoBodyReadFailure(t *testing.T) {
+	t.Parallel()
+
+	const marker = "body-marker"
+
+	tests := []struct {
+		name   string
+		status int
+	}{
+		{name: "success status", status: http.StatusOK},
+		{name: "error status", status: http.StatusInternalServerError},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "1000")
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(marker))
+
+				_ = http.NewResponseController(w).Flush()
+
+				// Closes the connection before the announced length arrived.
+				panic(http.ErrAbortHandler)
+			}))
+
+			var out map[string]any
+
+			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("error = %v, want io.ErrUnexpectedEOF in the chain", err)
+			}
+
+			var apiErr *APIError
+			if errors.As(err, &apiErr) {
+				t.Errorf("error = %v, want no *APIError", err)
+			}
+
+			for _, leak := range []string{marker, "EOF"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("error text carries %q: %s", leak, err)
+				}
+			}
+		})
 	}
 }
 
@@ -380,6 +574,144 @@ func TestDoRejectsUndecodableSuccessBody(t *testing.T) {
 
 	if err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out); err == nil {
 		t.Fatal("expected a decode error")
+	}
+}
+
+func TestDecodeErrorsCarryNoBody(t *testing.T) {
+	t.Parallel()
+
+	const marker = "Ωmarker"
+
+	tests := []struct {
+		name string
+		body string
+		call func(c *Client) error
+	}{
+		{
+			name: "shared path syntax error",
+			body: `{"a": ` + marker + `}`,
+			call: func(c *Client) error {
+				var out map[string]any
+
+				return c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out)
+			},
+		},
+		{
+			name: "shared path type error",
+			body: `{"n": "` + marker + `"}`,
+			call: func(c *Client) error {
+				var out struct {
+					N int `json:"n"`
+				}
+
+				return c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out)
+			},
+		},
+		{
+			name: "html body",
+			body: `<html>` + marker + `</html>`,
+			call: func(c *Client) error {
+				var out map[string]any
+
+				return c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out)
+			},
+		},
+		{
+			name: "aspsps wrong element type",
+			body: `["` + marker + `"]`,
+			call: func(c *Client) error {
+				_, err := c.ListASPSPs(context.Background(), ListASPSPsOptions{})
+
+				return err
+			},
+		},
+		{
+			name: "aspsps wrapper of wrong type",
+			body: `{"aspsps": "` + marker + `"}`,
+			call: func(c *Client) error {
+				_, err := c.ListASPSPs(context.Background(), ListASPSPsOptions{})
+
+				return err
+			},
+		},
+		{
+			name: "account details of wrong type",
+			body: `"` + marker + `"`,
+			call: func(c *Client) error {
+				_, err := c.GetAccountDetails(context.Background(), "uid")
+
+				return err
+			},
+		},
+		{
+			name: "balances wrapper of wrong type",
+			body: `{"balances": "` + marker + `"}`,
+			call: func(c *Client) error {
+				_, err := c.GetBalances(context.Background(), "uid")
+
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tt.body))
+			}))
+
+			err := tt.call(c)
+			if !errors.Is(err, ErrInvalidResponse) {
+				t.Fatalf("error = %v, want ErrInvalidResponse", err)
+			}
+
+			for _, leak := range []string{"Ω", "marker", "invalid character", "cannot unmarshal"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("error text carries %q: %s", leak, err)
+				}
+			}
+		})
+	}
+}
+
+func TestDecodeErrorText(t *testing.T) {
+	t.Parallel()
+
+	var syntaxOut map[string]any
+
+	syntaxErr := json.Unmarshal([]byte(`{"a": x}`), &syntaxOut)
+
+	var typeOut struct {
+		N int `json:"n"`
+	}
+
+	typeErr := json.Unmarshal([]byte(`{"n": "x"}`), &typeOut)
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "syntax error", err: syntaxErr, want: "enablebanking: invalid response: op: decode response: malformed JSON at offset 7"},
+		{name: "type error", err: typeErr, want: "enablebanking: invalid response: op: decode response: unexpected value type at offset 9"},
+		{name: "other error", err: errors.New("value-marker"), want: "enablebanking: invalid response: op: decode response: unexpected shape"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := decodeError("op", tt.err)
+			if !errors.Is(err, ErrInvalidResponse) {
+				t.Fatalf("error = %v, want ErrInvalidResponse", err)
+			}
+
+			if got := err.Error(); got != tt.want {
+				t.Errorf("text = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
