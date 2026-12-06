@@ -1,0 +1,442 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+package enablebanking
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// fakeTokens is a TokenSource that counts its calls.
+type fakeTokens struct {
+	calls atomic.Int32
+	err   error
+}
+
+func (f *fakeTokens) Token(time.Duration) (string, error) {
+	n := f.calls.Add(1)
+	if f.err != nil {
+		return "", f.err
+	}
+
+	return "test-token-" + strconv.Itoa(int(n)), nil
+}
+
+func newTestClient(t *testing.T, handler http.Handler, opts ...Option) (*Client, *fakeTokens) {
+	t.Helper()
+
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	tokens := &fakeTokens{}
+
+	c, err := New(tokens, append([]Option{WithBaseURL(srv.URL)}, opts...)...)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+
+	return c, tokens
+}
+
+func TestNewValidatesOptions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		tokens TokenSource
+		opt    Option
+	}{
+		{name: "nil tokens", tokens: nil},
+		{name: "bad base url", tokens: &fakeTokens{}, opt: WithBaseURL("not a url")},
+		{name: "nil http client", tokens: &fakeTokens{}, opt: WithHTTPClient(nil)},
+		{name: "nil logger", tokens: &fakeTokens{}, opt: WithLogger(nil)},
+		{name: "zero ttl", tokens: &fakeTokens{}, opt: WithTokenTTL(0)},
+		{name: "ttl over maximum", tokens: &fakeTokens{}, opt: WithTokenTTL(MaxTokenTTL + time.Second)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var opts []Option
+			if tt.opt != nil {
+				opts = append(opts, tt.opt)
+			}
+
+			if _, err := New(tt.tokens, opts...); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestDoSendsAuthenticatedJSONRequest(t *testing.T) {
+	t.Parallel()
+
+	var gotAuth, gotType, gotBody, gotPath, gotQuery string
+
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotType = r.Header.Get("Content-Type")
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+
+		body, _ := io.ReadAll(r.Body)
+		gotBody = string(body)
+
+		_, _ = w.Write([]byte(`{"value":"ok"}`))
+	}))
+
+	var out struct {
+		Value string `json:"value"`
+	}
+
+	err := c.do(context.Background(), call{
+		op:       "test",
+		method:   http.MethodPost,
+		segments: []string{"things", "a b"},
+		query:    map[string][]string{"q": {"1"}},
+		body:     map[string]string{"k": "v"},
+	}, &out)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+
+	if out.Value != "ok" {
+		t.Errorf("decoded value = %q", out.Value)
+	}
+
+	if gotAuth != "Bearer test-token-1" {
+		t.Errorf("authorization = %q", gotAuth)
+	}
+
+	if gotType != "application/json" {
+		t.Errorf("content type = %q", gotType)
+	}
+
+	if gotPath != "/things/a b" || gotQuery != "q=1" {
+		t.Errorf("path = %q, query = %q", gotPath, gotQuery)
+	}
+
+	if gotBody != `{"k":"v"}` {
+		t.Errorf("body = %q", gotBody)
+	}
+}
+
+func TestDoRejectsUnsafePathSegments(t *testing.T) {
+	t.Parallel()
+
+	c, _ := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("request must not be sent")
+	}))
+
+	for _, seg := range []string{"", ".", "..", "a/b", "a?b", "a#b"} {
+		t.Run(seg, func(t *testing.T) {
+			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x", seg}}, nil)
+			if err == nil {
+				t.Errorf("segment %q accepted", seg)
+			}
+		})
+	}
+}
+
+func TestDoErrorDetailTypes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		body       string
+		wantDetail string
+	}{
+		{name: "object detail", body: `{"error":"EXPIRED_SESSION","message":"x","detail":{"a":1}}`},
+		{name: "list detail", body: `{"error":"EXPIRED_SESSION","message":"x","detail":["a"]}`},
+		{name: "string detail", body: `{"error":"EXPIRED_SESSION","message":"x","detail":"why"}`, wantDetail: "why"},
+		{name: "no detail", body: `{"error":"EXPIRED_SESSION","message":"x"}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+
+			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, nil)
+			if !errors.Is(err, ErrConsentExpired) {
+				t.Fatalf("error = %v, want ErrConsentExpired", err)
+			}
+
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("error = %v, want *APIError", err)
+			}
+
+			if apiErr.Code != "EXPIRED_SESSION" || apiErr.Message != "x" || apiErr.Detail != tt.wantDetail {
+				t.Errorf("code = %q, message = %q, detail = %q", apiErr.Code, apiErr.Message, apiErr.Detail)
+			}
+		})
+	}
+}
+
+func TestDoEscapesPathSegments(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		segment string
+		want    string
+	}{
+		{segment: "%2e%2e", want: "/x/%252e%252e"},
+		{segment: "a%2Fb", want: "/x/a%252Fb"},
+		{segment: "100%", want: "/x/100%25"},
+		{segment: "x%zz", want: "/x/x%25zz"},
+		{segment: "a b", want: "/x/a%20b"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.segment, func(t *testing.T) {
+			t.Parallel()
+
+			var got []string
+
+			var mu sync.Mutex
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+
+				got = append(got, r.RequestURI)
+
+				_, _ = w.Write([]byte(`{}`))
+			}))
+
+			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x", tt.segment}}, nil)
+			if err != nil {
+				t.Fatalf("do: %v", err)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			if len(got) != 1 || got[0] != tt.want {
+				t.Errorf("request URIs = %q, want [%q]", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDoCachesTokenUntilHalfLife(t *testing.T) {
+	t.Parallel()
+
+	c, tokens := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}), WithTokenTTL(time.Hour))
+
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+
+	run := func() {
+		t.Helper()
+
+		if err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, nil); err != nil {
+			t.Fatalf("do: %v", err)
+		}
+	}
+
+	run()
+	run()
+
+	if got := tokens.calls.Load(); got != 1 {
+		t.Fatalf("token calls before half life = %d, want 1", got)
+	}
+
+	now = now.Add(31 * time.Minute)
+	run()
+
+	if got := tokens.calls.Load(); got != 2 {
+		t.Fatalf("token calls after half life = %d, want 2", got)
+	}
+}
+
+func TestDoDropsTokenOnUnauthorized(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+
+	c, tokens := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+
+		_, _ = w.Write([]byte(`{}`))
+	}), WithTokenTTL(time.Hour))
+
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+
+	cl := call{op: "test", method: http.MethodGet, segments: []string{"x"}}
+
+	if err := c.do(context.Background(), cl, nil); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("first call error = %v, want ErrUnauthorized", err)
+	}
+
+	if err := c.do(context.Background(), cl, nil); err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+
+	if got := tokens.calls.Load(); got != 2 {
+		t.Fatalf("token calls = %d, want 2", got)
+	}
+}
+
+func TestDropTokenKeepsNewerToken(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		used      string
+		wantToken string
+	}{
+		{name: "same token", used: "t1", wantToken: ""},
+		{name: "refreshed meanwhile", used: "t0", wantToken: "t1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, err := New(&fakeTokens{})
+			if err != nil {
+				t.Fatalf("new client: %v", err)
+			}
+
+			c.token = "t1"
+			c.dropToken(tt.used)
+
+			if c.token != tt.wantToken {
+				t.Errorf("cached token = %q, want %q", c.token, tt.wantToken)
+			}
+		})
+	}
+}
+
+func TestDoTokenError(t *testing.T) {
+	t.Parallel()
+
+	c, tokens := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("request must not be sent")
+	}))
+
+	boom := errors.New("boom")
+	tokens.err = boom
+
+	err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, nil)
+	if !errors.Is(err, boom) {
+		t.Fatalf("error = %v, want wrapped boom", err)
+	}
+}
+
+func TestDoHonoursContext(t *testing.T) {
+	t.Parallel()
+
+	c, _ := newTestClient(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	err := c.do(ctx, call{op: "test", method: http.MethodGet, segments: []string{"x"}}, nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want deadline exceeded", err)
+	}
+
+	if strings.Contains(err.Error(), "127.0.0.1") {
+		t.Errorf("error names the URL: %v", err)
+	}
+}
+
+func TestDoRejectsUndecodableSuccessBody(t *testing.T) {
+	t.Parallel()
+
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<html>nope</html>`))
+	}))
+
+	var out map[string]any
+
+	if err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out); err == nil {
+		t.Fatal("expected a decode error")
+	}
+}
+
+func TestDoEmptySuccessBody(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "no content", status: http.StatusNoContent},
+		{name: "blank body", status: http.StatusOK, body: " \n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+
+			var out map[string]any
+
+			if err := c.do(context.Background(), call{op: "test", method: http.MethodDelete, segments: []string{"x"}}, &out); err != nil {
+				t.Fatalf("do: %v", err)
+			}
+		})
+	}
+}
+
+func TestDoLogsNoSecrets(t *testing.T) {
+	t.Parallel()
+
+	const secretBody = "DE89370400440532013000"
+
+	var logs bytes.Buffer
+
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"` + secretBody + `","error":"WRONG_REQUEST_PARAMETERS"}`))
+	}), WithLogger(logger))
+
+	_ = c.do(context.Background(), call{op: "test op", method: http.MethodGet, segments: []string{"sessions", "session-id-123"}}, nil)
+
+	out := logs.String()
+	if !strings.Contains(out, "test op") || !strings.Contains(out, "status=400") {
+		t.Errorf("log lacks operation or status: %s", out)
+	}
+
+	for _, secret := range []string{"test-token", "session-id-123", secretBody} {
+		if strings.Contains(out, secret) {
+			t.Errorf("log leaks %q: %s", secret, out)
+		}
+	}
+}
