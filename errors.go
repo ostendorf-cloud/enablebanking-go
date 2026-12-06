@@ -1,0 +1,141 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+package enablebanking
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+// DefaultRateLimitWait is the wait hint of a rate limit error when the response names none.
+// The vendor FAQ advises waiting about six hours after a bank refused a data fetch.
+const DefaultRateLimitWait = 6 * time.Hour
+
+// Kinds of failure a caller branches on. Test them with errors.Is, never by string.
+var (
+	// ErrConsentExpired means the session expired. The user has to authorise again.
+	ErrConsentExpired = errors.New("enablebanking: consent expired")
+
+	// ErrConsentRevoked means the session was revoked or closed. The user has to authorise again.
+	ErrConsentRevoked = errors.New("enablebanking: consent revoked or closed")
+
+	// ErrRateLimited means the bank refused the request because of its rate limit. The APIError
+	// carries a wait hint in RetryAfter.
+	ErrRateLimited = errors.New("enablebanking: rate limit exceeded")
+
+	// ErrUnauthorized means the API did not accept the application credentials.
+	ErrUnauthorized = errors.New("enablebanking: unauthorized")
+
+	// ErrBankUnavailable means the bank did not answer or answered with an error.
+	ErrBankUnavailable = errors.New("enablebanking: bank unavailable")
+)
+
+// Error codes of the API that map to a kind of failure.
+const (
+	codeExpiredSession        = "EXPIRED_SESSION"
+	codeRevokedSession        = "REVOKED_SESSION"
+	codeClosedSession         = "CLOSED_SESSION"
+	codeRateLimit             = "ASPSP_RATE_LIMIT_EXCEEDED"
+	codeUnauthorizedAccess    = "UNAUTHORIZED_ACCESS"
+	codeAuthorizationMissing  = "AUTHORIZATION_NOT_PROVIDED"
+	codeUnauthorizedIP        = "UNAUTHORIZED_IP"
+	codeAccessDenied          = "ACCESS_DENIED"
+	codeBankError             = "ASPSP_ERROR"
+	codeBankTimeout           = "ASPSP_TIMEOUT"
+	codeBankAccountNotReached = "ASPSP_ACCOUNT_NOT_ACCESSIBLE"
+)
+
+// APIError is an error response of the API, or any non success response whose body is not one.
+//
+// It holds what the API said about the failure and never the request, a token or a response
+// body. errors.Is matches it against the kinds above.
+type APIError struct {
+	// Op names the operation, for example "list aspsps".
+	Op string
+
+	// Status is the HTTP status.
+	Status int
+
+	// Code is the API's text error code, for example "ASPSP_RATE_LIMIT_EXCEEDED". It is empty
+	// when the body was not an API error.
+	Code string
+
+	// Message and Detail are the API's own texts.
+	Message string
+	Detail  string
+
+	// RetryAfter is a wait hint for ErrRateLimited. It comes from a Retry-After header when the
+	// response has one, and is DefaultRateLimitWait otherwise. It is zero for other failures.
+	RetryAfter time.Duration
+}
+
+// Error implements error. The text carries the operation, status and code, never the message
+// or the detail, since both can echo identifiers.
+func (e *APIError) Error() string {
+	text := fmt.Sprintf("enablebanking: %s: status %d", e.Op, e.Status)
+	if e.Code != "" {
+		text += " " + e.Code
+	}
+
+	return text
+}
+
+// Is reports whether target is the kind of failure e belongs to.
+func (e *APIError) Is(target error) bool {
+	if e == nil {
+		return false
+	}
+
+	kind := e.kind()
+
+	return kind != nil && kind == target
+}
+
+// kind maps the status and code to one of the sentinel errors, or nil.
+func (e *APIError) kind() error {
+	switch e.Code {
+	case codeExpiredSession:
+		return ErrConsentExpired
+	case codeRevokedSession, codeClosedSession:
+		return ErrConsentRevoked
+	case codeRateLimit:
+		return ErrRateLimited
+	case codeUnauthorizedAccess, codeAuthorizationMissing, codeUnauthorizedIP, codeAccessDenied:
+		return ErrUnauthorized
+	case codeBankError, codeBankTimeout, codeBankAccountNotReached:
+		return ErrBankUnavailable
+	}
+
+	switch e.Status {
+	case http.StatusTooManyRequests:
+		return ErrRateLimited
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
+	case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return ErrBankUnavailable
+	}
+
+	return nil
+}
+
+// maxRetryAfter caps a Retry-After value, so the conversion to a duration cannot overflow.
+const maxRetryAfter = 24 * time.Hour
+
+// retryAfter reads a Retry-After header given in seconds. It returns false for a missing or
+// unusable value.
+func retryAfter(value string) (time.Duration, bool) {
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds < 0 {
+		return 0, false
+	}
+
+	if seconds > int(maxRetryAfter/time.Second) {
+		return maxRetryAfter, true
+	}
+
+	return time.Duration(seconds) * time.Second, true
+}

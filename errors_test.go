@@ -1,0 +1,142 @@
+// Copyright 2026 Simon Ostendorf
+// SPDX-License-Identifier: Apache-2.0
+
+package enablebanking
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAPIErrorKinds(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   error
+	}{
+		{name: "expired session", status: 401, body: `{"error":"EXPIRED_SESSION","message":"Session is expired"}`, want: ErrConsentExpired},
+		{name: "revoked session", status: 401, body: `{"error":"REVOKED_SESSION"}`, want: ErrConsentRevoked},
+		{name: "closed session", status: 401, body: `{"error":"CLOSED_SESSION"}`, want: ErrConsentRevoked},
+		{name: "rate limit by code", status: 429, body: `{"error":"ASPSP_RATE_LIMIT_EXCEEDED"}`, want: ErrRateLimited},
+		{name: "rate limit by status only", status: 429, body: `{}`, want: ErrRateLimited},
+		{name: "unauthorized by code", status: 403, body: `{"error":"UNAUTHORIZED_ACCESS"}`, want: ErrUnauthorized},
+		{name: "unauthorized by status", status: 401, body: `{}`, want: ErrUnauthorized},
+		{name: "access denied", status: 403, body: `{"error":"ACCESS_DENIED"}`, want: ErrUnauthorized},
+		{name: "bank error", status: 500, body: `{"error":"ASPSP_ERROR"}`, want: ErrBankUnavailable},
+		{name: "bank timeout", status: 408, body: `{"error":"ASPSP_TIMEOUT"}`, want: ErrBankUnavailable},
+		{name: "bad gateway html", status: 502, body: `<html>bad gateway</html>`, want: ErrBankUnavailable},
+		{name: "no kind", status: 422, body: `{"error":"PSU_HEADER_NOT_PROVIDED"}`, want: nil},
+		{name: "plain 500", status: 500, body: `{"error":"SOMETHING"}`, want: nil},
+	}
+
+	kinds := []error{ErrConsentExpired, ErrConsentRevoked, ErrRateLimited, ErrUnauthorized, ErrBankUnavailable}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+
+			err := c.do(context.Background(), call{op: "list aspsps", method: http.MethodGet, segments: []string{"aspsps"}}, nil)
+
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("error = %v, want *APIError", err)
+			}
+
+			if apiErr.Status != tt.status || apiErr.Op != "list aspsps" {
+				t.Errorf("status = %d, op = %q", apiErr.Status, apiErr.Op)
+			}
+
+			for _, kind := range kinds {
+				if got, want := errors.Is(err, kind), errors.Is(kind, tt.want); got != want {
+					t.Errorf("errors.Is(err, %v) = %t, want %t", kind, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestAPIErrorIsNilReceiver(t *testing.T) {
+	t.Parallel()
+
+	var apiErr *APIError
+
+	for _, kind := range []error{ErrConsentExpired, ErrRateLimited, ErrUnauthorized, nil} {
+		if apiErr.Is(kind) {
+			t.Errorf("nil receiver matches %v", kind)
+		}
+	}
+}
+
+func TestRateLimitWaitHint(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		header string
+		want   time.Duration
+	}{
+		{name: "no header", want: DefaultRateLimitWait},
+		{name: "seconds", header: "120", want: 2 * time.Minute},
+		{name: "unusable", header: "tomorrow", want: DefaultRateLimitWait},
+		{name: "negative", header: "-5", want: DefaultRateLimitWait},
+		{name: "over cap", header: "99999999999", want: maxRetryAfter},
+		{name: "at cap", header: "86400", want: maxRetryAfter},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.header != "" {
+					w.Header().Set("Retry-After", tt.header)
+				}
+
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"ASPSP_RATE_LIMIT_EXCEEDED"}`))
+			}))
+
+			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, nil)
+
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("error = %v, want *APIError", err)
+			}
+
+			if apiErr.RetryAfter != tt.want {
+				t.Errorf("RetryAfter = %s, want %s", apiErr.RetryAfter, tt.want)
+			}
+		})
+	}
+}
+
+func TestAPIErrorTextOmitsDetail(t *testing.T) {
+	t.Parallel()
+
+	err := &APIError{Op: "get balances", Status: 400, Code: "WRONG_REQUEST_PARAMETERS", Message: "message-marker", Detail: "iban DE00 secret"}
+
+	const want = "enablebanking: get balances: status 400 WRONG_REQUEST_PARAMETERS"
+
+	text := err.Error()
+	if text != want {
+		t.Errorf("text = %q, want %q", text, want)
+	}
+
+	for _, leak := range []string{"secret", "message-marker"} {
+		if strings.Contains(text, leak) {
+			t.Errorf("text leaks %q: %s", leak, text)
+		}
+	}
+}
