@@ -275,6 +275,55 @@ func TestDoDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
+func TestDoBodyReadFailure(t *testing.T) {
+	t.Parallel()
+
+	const marker = "body-marker"
+
+	tests := []struct {
+		name   string
+		status int
+	}{
+		{name: "success status", status: http.StatusOK},
+		{name: "error status", status: http.StatusInternalServerError},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "1000")
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(marker))
+
+				_ = http.NewResponseController(w).Flush()
+
+				// Closes the connection before the announced length arrived.
+				panic(http.ErrAbortHandler)
+			}))
+
+			var out map[string]any
+
+			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, &out)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("error = %v, want io.ErrUnexpectedEOF in the chain", err)
+			}
+
+			var apiErr *APIError
+			if errors.As(err, &apiErr) {
+				t.Errorf("error = %v, want no *APIError", err)
+			}
+
+			for _, leak := range []string{marker, "EOF"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("error text carries %q: %s", leak, err)
+				}
+			}
+		})
+	}
+}
+
 func TestDoRejectsUnsafePathSegments(t *testing.T) {
 	t.Parallel()
 

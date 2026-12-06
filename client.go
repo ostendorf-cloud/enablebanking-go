@@ -199,7 +199,7 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return resp.StatusCode, fmt.Errorf("enablebanking: %s: read response: %w", cl.op, err)
+		return resp.StatusCode, transportError(cl.op, err)
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized {
