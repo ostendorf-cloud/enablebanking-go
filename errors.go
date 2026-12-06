@@ -13,7 +13,7 @@ import (
 )
 
 // DefaultRateLimitWait is the wait hint of a rate limit error when the response names none.
-// The vendor FAQ advises waiting about six hours after a bank refused a data fetch.
+// Six hours is the default of this module. The vendor advice behind it is not verified.
 const DefaultRateLimitWait = 6 * time.Hour
 
 // Kinds of failure a caller branches on. Test them with errors.Is, never by string.

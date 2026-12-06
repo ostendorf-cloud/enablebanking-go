@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	// MaxTokenTTL is the longest lifetime the API accepts for a JWT.
+	// MaxTokenTTL is the longest token lifetime this client enforces. The vendor limit is not
+	// verified against the live API.
 	MaxTokenTTL = 24 * time.Hour
 
 	// DefaultTokenTTL is the suggested lifetime for callers that have no preference.

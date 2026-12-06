@@ -259,7 +259,7 @@ func parseAPIDate(raw json.RawMessage) time.Time {
 // TransactionsRequest selects the transactions of one account.
 //
 // The bank decides what it honours. Filtering does not work on every ASPSP and not on every
-// sandbox, for example N26 returns what it likes. Never assume that the transactions lie in the
+// sandbox: some banks and sandboxes ignore filters. Never assume that the transactions lie in the
 // date range or carry the requested status. Check the dates and the status of each transaction.
 type TransactionsRequest struct {
 	// AccountUID is the account identifier from the session. It is required.

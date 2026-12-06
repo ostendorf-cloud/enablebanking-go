@@ -19,8 +19,8 @@ import (
 	"time"
 )
 
-// ProductionURL is the base URL of the Enable Banking API. Sandbox applications use the same
-// host, see the vendor documentation. Point WithBaseURL elsewhere for a test server.
+// ProductionURL is the base URL of the Enable Banking API. Whether sandbox applications use
+// another host is not verified. Point WithBaseURL elsewhere for a test server.
 const ProductionURL = "https://api.enablebanking.com"
 
 // maxResponseBytes bounds what the client reads from one response.
@@ -32,7 +32,7 @@ type TokenSource interface {
 }
 
 // Client talks to the Enable Banking API. It holds no state beyond a cached token. It is safe
-// for concurrent use.
+// for concurrent use. A zero Client is not usable, create one with New.
 type Client struct {
 	baseURL   *url.URL
 	http      *http.Client
