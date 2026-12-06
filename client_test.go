@@ -135,6 +135,76 @@ func TestDoSendsAuthenticatedJSONRequest(t *testing.T) {
 	}
 }
 
+func TestDoDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
+
+	const marker = "location-marker"
+
+	tests := []struct {
+		name     string
+		status   int
+		location func(target string) string
+		// wantTransportErr marks a header the HTTP stack itself refuses, before any redirect check.
+		wantTransportErr bool
+	}{
+		{name: "found to other host", status: http.StatusFound, location: func(target string) string { return target + "/" + marker }},
+		{name: "permanent redirect", status: http.StatusPermanentRedirect, location: func(target string) string { return target + "/" + marker }},
+		{name: "see other", status: http.StatusSeeOther, location: func(target string) string { return target + "/" + marker }},
+		{name: "malformed location", status: http.StatusFound, location: func(string) string { return "http://[::1/" + marker + "\x7f" }, wantTransportErr: true},
+		{name: "unparsable location", status: http.StatusFound, location: func(string) string { return "http://[::1/" + marker }, wantTransportErr: true},
+		{name: "relative location", status: http.StatusFound, location: func(string) string { return "/" + marker }},
+		{name: "empty location", status: http.StatusFound, location: func(string) string { return "" }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var followed atomic.Int32
+
+			target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				followed.Add(1)
+			}))
+			t.Cleanup(target.Close)
+
+			c, tokens := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/things" {
+					followed.Add(1)
+				}
+
+				if loc := tt.location(target.URL); loc != "" {
+					w.Header().Set("Location", loc)
+				}
+
+				w.WriteHeader(tt.status)
+			}))
+
+			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"things"}}, nil)
+
+			var apiErr *APIError
+			if tt.wantTransportErr {
+				if err == nil || errors.As(err, &apiErr) {
+					t.Fatalf("error = %v, want a transport error", err)
+				}
+			} else if !errors.As(err, &apiErr) || apiErr.Status != tt.status {
+				t.Fatalf("error = %v, want *APIError with status %d", err, tt.status)
+			}
+
+			if strings.Contains(err.Error(), marker) || strings.Contains(err.Error(), target.URL) {
+				t.Errorf("error text carries the location: %s", err)
+			}
+
+			if got := followed.Load(); got != 0 {
+				t.Errorf("%d follow up requests, want none", got)
+			}
+
+			if got := tokens.calls.Load(); got != 1 {
+				t.Errorf("%d tokens created, want 1", got)
+			}
+		})
+	}
+}
+
 func TestDoRejectsUnsafePathSegments(t *testing.T) {
 	t.Parallel()
 

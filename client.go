@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -63,7 +64,9 @@ func WithBaseURL(raw string) Option {
 	}
 }
 
-// WithHTTPClient sets the HTTP client. The default is a client with a 30 second timeout.
+// WithHTTPClient sets the HTTP client. The default is a client with a 30 second timeout that
+// does not follow redirects. A client passed here should not follow them either: set its
+// CheckRedirect to return http.ErrUseLastResponse, so a 3xx response comes back as an APIError.
 func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) error {
 		if h == nil {
@@ -115,8 +118,12 @@ func New(tokens TokenSource, opts ...Option) (*Client, error) {
 	}
 
 	c := &Client{
-		baseURL:   base,
-		http:      &http.Client{Timeout: 30 * time.Second},
+		baseURL: base,
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// A redirect is returned as it is, so it surfaces as an APIError.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		tokens:    tokens,
 		tokenTTL:  DefaultTokenTTL,
 		logger:    slog.New(slog.DiscardHandler),
@@ -168,14 +175,7 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// The error of net/http names the URL, which can carry identifiers. Keep the cause
-		// but drop the URL.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-
-		return 0, fmt.Errorf("enablebanking: %s: %w", cl.op, err)
+		return 0, transportError(cl.op, err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -206,6 +206,35 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 
 	return resp.StatusCode, nil
 }
+
+// transportError wraps an error of http.Client.Do. The error of net/http names the URL, which can
+// carry identifiers, and a protocol error can quote bytes of the response. Only the texts of
+// context and network errors are kept. Every other cause gets a fixed text and stays reachable
+// through errors.Is and errors.As.
+func transportError(op string, err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+
+	var opErr *net.OpError
+
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &opErr) {
+		return fmt.Errorf("enablebanking: %s: %w", op, err)
+	}
+
+	return &opaqueError{text: "enablebanking: " + op + ": request failed", cause: err}
+}
+
+// opaqueError carries a fixed text and keeps its cause for errors.Is and errors.As.
+type opaqueError struct {
+	text  string
+	cause error
+}
+
+func (e *opaqueError) Error() string { return e.text }
+
+func (e *opaqueError) Unwrap() error { return e.cause }
 
 func (c *Client) newRequest(ctx context.Context, cl call) (*http.Request, error) {
 	for _, s := range cl.segments {
