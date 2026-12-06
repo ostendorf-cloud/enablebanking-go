@@ -109,10 +109,11 @@ func WithLogger(l *slog.Logger) Option {
 	}
 }
 
-// WithTokenTTL sets the lifetime of the tokens the client asks for. It is at most MaxTokenTTL.
+// WithTokenTTL sets the lifetime of the tokens the client asks for. It is at least one second and
+// at most MaxTokenTTL.
 func WithTokenTTL(ttl time.Duration) Option {
 	return func(c *Client) error {
-		if ttl <= 0 || ttl > MaxTokenTTL {
+		if ttl < minTokenTTL || ttl > MaxTokenTTL {
 			return fmt.Errorf("%w: %s", ErrInvalidTTL, ttl)
 		}
 

@@ -82,6 +82,34 @@ func TestNewValidatesOptions(t *testing.T) {
 	}
 }
 
+func TestWithTokenTTL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		ttl     time.Duration
+		wantErr bool
+	}{
+		{name: "one second", ttl: time.Second},
+		{name: "maximum", ttl: MaxTokenTTL},
+		{name: "zero", ttl: 0, wantErr: true},
+		{name: "negative", ttl: -time.Minute, wantErr: true},
+		{name: "below one second", ttl: 500 * time.Millisecond, wantErr: true},
+		{name: "over maximum", ttl: MaxTokenTTL + time.Second, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := New(&fakeTokens{}, WithTokenTTL(tt.ttl))
+			if tt.wantErr != errors.Is(err, ErrInvalidTTL) {
+				t.Fatalf("error = %v, wantErr %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestWithBaseURL(t *testing.T) {
 	t.Parallel()
 

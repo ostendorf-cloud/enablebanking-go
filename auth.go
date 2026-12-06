@@ -25,6 +25,12 @@ const (
 	// DefaultTokenTTL is the suggested lifetime for callers that have no preference.
 	DefaultTokenTTL = time.Hour
 
+	// minKeyBits is the shortest RSA key the signer accepts.
+	minKeyBits = 2048
+
+	// minTokenTTL is the shortest token lifetime the client accepts.
+	minTokenTTL = time.Second
+
 	jwtIssuer   = "enablebanking.com"
 	jwtAudience = "api.enablebanking.com"
 )
@@ -78,7 +84,7 @@ func NewSignerFromReader(appID string, r io.Reader) (*Signer, error) {
 // Token returns a signed JWT that is valid for ttl, counted from now. The ttl must be at least
 // one second and at most MaxTokenTTL.
 func (s *Signer) Token(ttl time.Duration) (string, error) {
-	if ttl < time.Second || ttl > MaxTokenTTL {
+	if ttl < minTokenTTL || ttl > MaxTokenTTL {
 		return "", fmt.Errorf("%w: %s", ErrInvalidTTL, ttl)
 	}
 
@@ -147,7 +153,7 @@ func parsePrivateKey(pemKey []byte) (*rsa.PrivateKey, error) {
 	}
 
 	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		return key, nil
+		return checkKeySize(key)
 	}
 
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
@@ -158,6 +164,15 @@ func parsePrivateKey(pemKey []byte) (*rsa.PrivateKey, error) {
 	key, ok := parsed.(*rsa.PrivateKey)
 	if !ok {
 		return nil, fmt.Errorf("%w: key is not RSA", ErrInvalidKey)
+	}
+
+	return checkKeySize(key)
+}
+
+// checkKeySize rejects an RSA key shorter than minKeyBits.
+func checkKeySize(key *rsa.PrivateKey) (*rsa.PrivateKey, error) {
+	if key.N.BitLen() < minKeyBits {
+		return nil, fmt.Errorf("%w: RSA key shorter than %d bits", ErrInvalidKey, minKeyBits)
 	}
 
 	return key, nil
