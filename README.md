@@ -5,7 +5,7 @@ Go client for the Enable Banking API.
 ## What it does
 
 - Signs the JWTs the API expects and sends authenticated requests.
-- Covers the account information flow: banks, authorisation, sessions, accounts, balances and
+- Covers the account information flow: banks, authorization, sessions, accounts, balances and
   transactions.
 - Returns typed errors you test with `errors.Is` and `errors.As`.
 - Holds no state. It has no storage, no scheduler and no HTTP handler for the callback.
@@ -35,7 +35,7 @@ client, err := enablebanking.New(signer,
 )
 ```
 
-### Find a bank and start the authorisation
+### Find a bank and start the authorization
 
 - `ValidUntil` must not exceed now plus `ASPSP.MaximumConsentValidity`.
   Per the vendor reference, not verified against the live API.
@@ -59,7 +59,7 @@ fmt.Println("send the user to", auth.URL)
 ### Create the session
 
 - The caller owns the callback handler. The module has none.
-- The handler reads the authorisation code from the redirect and passes it to `CreateSession`.
+- The handler reads the authorization code from the redirect and passes it to `CreateSession`.
 
 ```go
 session, err := client.CreateSession(ctx, code)
@@ -133,8 +133,8 @@ Test a kind with `errors.Is`. Never match on error text.
 
 | Error | Meaning |
 | --- | --- |
-| `ErrConsentExpired` | The session expired. The user has to authorise again. |
-| `ErrConsentRevoked` | The session was revoked or closed. The user has to authorise again. |
+| `ErrConsentExpired` | The session expired. The user has to authorize again. |
+| `ErrConsentRevoked` | The session was revoked or closed. The user has to authorize again. |
 | `ErrRateLimited` | The bank refused the request. Wait for `RetryAfter`. |
 | `ErrUnauthorized` | The API did not accept the application credentials. |
 | `ErrBankUnavailable` | The bank did not answer or answered with an error. |
@@ -153,7 +153,7 @@ var apiErr *enablebanking.APIError
 switch {
 case errors.Is(err, enablebanking.ErrConsentExpired),
     errors.Is(err, enablebanking.ErrConsentRevoked):
-    // Ask the user to authorise again.
+    // Ask the user to authorize again.
 case errors.Is(err, enablebanking.ErrRateLimited) && errors.As(err, &apiErr):
     time.Sleep(apiErr.RetryAfter) // or schedule the next sync after it
 case errors.As(err, &apiErr):
@@ -166,9 +166,9 @@ case errors.As(err, &apiErr):
 - The module holds no state. The caller stores sessions, consent expiry and sync times.
 - The module logs nothing by default. `WithLogger` logs operation, status and duration, never
   tokens, identifiers or bodies.
-- Banks and sandboxes do not honour every date or status filter. Check dates and status of each
+- Banks and sandboxes do not honor every date or status filter. Check dates and status of each
   transaction.
-- Response fields are modelled from the vendor reference. They have not run against the live API.
+- Response fields are modeled from the vendor reference. They have not run against the live API.
   `Raw` holds the original JSON of every top level response type.
 - Money values are decimal strings in `Amount.Value`. Parse them with a decimal type.
 

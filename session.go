@@ -25,7 +25,7 @@ const (
 	SessionExpired              SessionStatus = "EXPIRED"
 	SessionClosed               SessionStatus = "CLOSED"
 	SessionRevoked              SessionStatus = "REVOKED"
-	SessionCancelled            SessionStatus = "CANCELLED"
+	SessionCancelled            SessionStatus = "CANCELLED" // spelling-ok: exported name and wire value of the API, a rename breaks consumers
 )
 
 // GenericIdentification is an account identifier that is not an IBAN. The field names follow
@@ -46,7 +46,7 @@ type AccountIdentification struct {
 // AccountResource is an account of a session as the create session call returns it.
 type AccountResource struct {
 	// UID identifies the account in later calls. It is valid only while the session is
-	// authorised and can be empty when the bank gives no access to the account.
+	// authorized and can be empty when the bank gives no access to the account.
 	UID string `json:"uid"`
 
 	AccountID     AccountIdentification   `json:"account_id"`
@@ -113,7 +113,7 @@ func (a *SessionAccount) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Session is a user's authorisation at a bank, as CreateSession and GetSession return it.
+// Session is a user's authorization at a bank, as CreateSession and GetSession return it.
 //
 // The two calls fill different fields. CreateSession returns Accounts. GetSession returns
 // AccountUIDs and AccountsData. Fields the API does not send stay zero.
@@ -136,11 +136,11 @@ type Session struct {
 	ASPSP   ASPSPRef
 	PSUType string
 
-	// PSUIDHash is a hash of the PSU id of the authorisation.
+	// PSUIDHash is a hash of the PSU id of the authorization.
 	PSUIDHash string
 
 	// ValidUntil is the end of the consent (access.valid_until). After it the session expires
-	// and the user has to authorise again. Store it to warn the user ahead of time. The zero
+	// and the user has to authorize again. Store it to warn the user ahead of time. The zero
 	// time means unknown: the API sent none or one the client cannot read. Raw has the
 	// original. A time without an offset is read as UTC.
 	ValidUntil time.Time
@@ -270,7 +270,7 @@ func (c *Client) CreateSession(ctx context.Context, code string) (*Session, erro
 }
 
 // GetSession returns the session with the given id. The status tells whether it is still
-// authorised. An expired or revoked session can come back as a Session with that status or as
+// authorized. An expired or revoked session can come back as a Session with that status or as
 // an error that matches ErrConsentExpired or ErrConsentRevoked.
 //
 // The vendor example of the response holds no session id, so ID is the requested id when the

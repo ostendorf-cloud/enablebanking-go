@@ -543,7 +543,7 @@ func TestDoTokenError(t *testing.T) {
 	}
 }
 
-func TestDoHonoursContext(t *testing.T) {
+func TestDoHonorsContext(t *testing.T) {
 	t.Parallel()
 
 	c, _ := newTestClient(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

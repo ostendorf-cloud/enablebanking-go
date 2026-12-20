@@ -40,13 +40,13 @@ type ASPSPRef struct {
 	Country string `json:"country"`
 }
 
-// StartAuthRequest starts the authorisation of a user at a bank.
+// StartAuthRequest starts the authorization of a user at a bank.
 type StartAuthRequest struct {
 	// ASPSP is the bank. Name and Country are required, Country is two upper case letters.
 	ASPSP ASPSPRef
 
 	// State is returned unchanged as a query parameter when the bank redirects the user back.
-	// It is required. Use an unguessable value and compare it on return. The behaviour is per the
+	// It is required. Use an unguessable value and compare it on return. The behavior is per the
 	// vendor reference, not verified against the live API.
 	State string
 
@@ -119,13 +119,13 @@ func (r StartAuthRequest) validate() error {
 
 // StartAuthResponse is the answer to StartAuth.
 type StartAuthResponse struct {
-	// URL is where to send the user to authorise at the bank.
+	// URL is where to send the user to authorize at the bank.
 	URL string
 
-	// AuthorizationID identifies the authorisation. It is not the session id.
+	// AuthorizationID identifies the authorization. It is not the session id.
 	AuthorizationID string
 
-	// PSUIDHash is a hash of the PSU id the authorisation used.
+	// PSUIDHash is a hash of the PSU id the authorization used.
 	PSUIDHash string
 
 	// Raw is the JSON the API sent, for fields this type does not cover.
@@ -155,7 +155,7 @@ func (r *StartAuthResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// StartAuth starts the authorisation of a user at a bank. The caller sends the user to the URL
+// StartAuth starts the authorization of a user at a bank. The caller sends the user to the URL
 // of the response and receives a code on the redirect URL, which CreateSession exchanges.
 func (c *Client) StartAuth(ctx context.Context, req StartAuthRequest) (*StartAuthResponse, error) {
 	if err := req.validate(); err != nil {

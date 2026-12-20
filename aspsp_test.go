@@ -270,7 +270,7 @@ func TestListASPSPsAPIError(t *testing.T) {
 	}
 }
 
-func TestListASPSPsCancelledContext(t *testing.T) {
+func TestListASPSPsCanceledContext(t *testing.T) {
 	t.Parallel()
 
 	c, _ := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
