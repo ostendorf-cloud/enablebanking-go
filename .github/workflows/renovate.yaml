@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 name: renovate
 
 # Thin, per-repository trigger for this repository's own Renovate run, as
@@ -12,7 +13,7 @@ name: renovate
 # condition of its own.
 on:
   # Staggered away from other repositories' own Renovate
-  # schedules in this organisation.
+  # schedules in this organization.
   schedule:
     - cron: "34 * * * *"
   workflow_dispatch:
@@ -27,7 +28,7 @@ on:
   # workflow left out can leave a pending check, and Renovate then waits
   # for the next scheduled tick.
   workflow_run:
-    workflows: [checks, codeql, dco]
+    workflows: [check, codeql]
     types: [completed]
     branches: ["renovate/**"]
 
