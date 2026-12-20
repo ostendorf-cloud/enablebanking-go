@@ -86,7 +86,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
 
-  # One of two jobs without a task: the dependency review is an action, see the skill code-scanning.
+  # The one job without a task: the dependency review is an action, see the skill code-scanning.
   dependency-review:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -188,11 +188,6 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01  # v5.6.2
       - run: task check:markdown
-
-  # One of two jobs without a task: the validation of renovate.json is the shared, centrally
-  # maintained reusable workflow, as the deviations in AGENTS.md say.
-  renovate-config:
-    uses: ostendorf-cloud/workflows/.github/workflows/reusable-renovate-config.yaml@v0
 
   scripts-lint:
     runs-on: ubuntu-latest

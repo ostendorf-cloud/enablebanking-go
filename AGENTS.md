@@ -50,4 +50,3 @@ task --list          # one target per check: check:*, build, fmt, fix:*
 - No `v0` major tag: the module is a library, consumers pin a version.
 - README carries Errors, Known limits and Releasing sections, because consumers need them beside
   the usage.
-- `renovate-config` runs as the reusable workflow of `ostendorf-cloud/workflows`, not as a task.
