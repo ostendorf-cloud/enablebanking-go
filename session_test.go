@@ -223,7 +223,7 @@ func TestSessionStatuses(t *testing.T) {
 		{SessionExpired, "EXPIRED"},
 		{SessionClosed, "CLOSED"},
 		{SessionRevoked, "REVOKED"},
-		{SessionCancelled, "CANCELLED"},
+		{SessionCancelled, "CANCELLED"}, // spelling-ok: wire value of the API
 	}
 
 	for _, tt := range tests {
@@ -510,7 +510,7 @@ func TestDeleteSession(t *testing.T) {
 	}
 }
 
-func TestSessionCancelledContext(t *testing.T) {
+func TestSessionCanceledContext(t *testing.T) {
 	t.Parallel()
 
 	c, _ := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

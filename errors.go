@@ -18,10 +18,10 @@ const DefaultRateLimitWait = 6 * time.Hour
 
 // Kinds of failure a caller branches on. Test them with errors.Is, never by string.
 var (
-	// ErrConsentExpired means the session expired. The user has to authorise again.
+	// ErrConsentExpired means the session expired. The user has to authorize again.
 	ErrConsentExpired = errors.New("enablebanking: consent expired")
 
-	// ErrConsentRevoked means the session was revoked or closed. The user has to authorise again.
+	// ErrConsentRevoked means the session was revoked or closed. The user has to authorize again.
 	ErrConsentRevoked = errors.New("enablebanking: consent revoked or closed")
 
 	// ErrRateLimited means the bank refused the request because of its rate limit. The APIError

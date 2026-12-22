@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 version: "3"
 
 vars:
@@ -5,107 +6,162 @@ vars:
 
 tasks:
   setup:
-    desc: Install the pinned toolchain
+    desc: Install the pinned toolchain and the commit-msg hook
     cmds:
       - mise trust
       - mise install
+      - git config core.hooksPath hooks/git
+
+  check:
+    desc: Every check, in parallel
+    deps:
+      - check:actions
+      - check:build
+      - check:commit-signatures
+      - check:commit-signoff
+      - check:commit-subjects
+      - check:gitignore
+      - check:go-lint
+      - check:go-mod
+      - check:go-test
+      - check:go-vet
+      - check:go-vuln
+      - check:license-headers
+      - check:license-spdx
+      - check:markdown
+      - check:scripts-lint
+      - check:scripts-test
+      - check:secrets
+      - check:spelling
+      - check:wording
+      - check:yaml
+
+  check:actions:
+    desc: GitHub Actions workflow lint
+    cmds:
+      - actionlint
+
+  check:build:
+    desc: Every package compiles
+    cmds:
+      - task: build
+
+  check:commit-signatures:
+    desc: GitHub reports every commit of the pull request as verified. Skipped outside a pull request
+    cmds:
+      - python scripts/check_commit_signatures.py
+
+  check:commit-signoff:
+    desc: Every commit of a range has a Signed-off-by line, by default origin/main to HEAD
+    vars:
+      BASE: '{{.BASE | default "origin/main"}}'
+      HEAD: '{{.HEAD | default "HEAD"}}'
+    cmds:
+      - python scripts/check_commits.py signoff "{{.BASE}}" "{{.HEAD}}"
+
+  check:commit-subjects:
+    desc: Every commit of a range has a Conventional Commit subject, by default origin/main to HEAD
+    vars:
+      BASE: '{{.BASE | default "origin/main"}}'
+      HEAD: '{{.HEAD | default "HEAD"}}'
+    cmds:
+      - python scripts/check_commits.py subjects "{{.BASE}}" "{{.HEAD}}"
+
+  check:gitignore:
+    desc: The .gitignore matches the stacks of its managed region
+    cmds:
+      - gitignore-sync check
+
+  check:go-lint:
+    desc: Lint and format check of the Go code
+    cmds:
+      - golangci-lint run --allow-parallel-runners ./...
+      - golangci-lint fmt --diff ./...
+
+  check:go-mod:
+    desc: go.mod and go.sum are what go mod tidy writes
+    cmds:
+      - go mod tidy -diff
+
+  check:go-test:
+    desc: Go tests with the race detector and a coverage profile
+    cmds:
+      - go test -race -count=1 -coverprofile={{.COVERPROFILE}} ./...
+      - go tool cover -func={{.COVERPROFILE}} | tail -n 1
+
+  check:go-vet:
+    desc: Go vet
+    cmds:
+      - go vet ./...
+
+  check:go-vuln:
+    desc: Known vulnerabilities in the module's dependencies and the toolchain. Needs the network
+    cmds:
+      - govulncheck ./...
+
+  check:license-headers:
+    desc: Every source file starts with an SPDX line. The file set is scripts/license_files.py
+    cmds:
+      - python scripts/check_license_headers.py
+
+  check:license-spdx:
+    desc: The SPDX identifier of every source file is the license in LICENSE
+    cmds:
+      - python scripts/check_license_spdx.py
+
+  check:markdown:
+    desc: Markdown lint
+    cmds:
+      - markdownlint-cli2 "**/*.md"
+
+  check:scripts-lint:
+    desc: Lint and format check of the Python scripts and their tests
+    cmds:
+      - ruff check scripts tests
+      - ruff format --check scripts tests
+
+  check:scripts-test:
+    desc: Unit tests of the Python scripts
+    cmds:
+      - python -m unittest discover -s tests
+
+  check:secrets:
+    desc: Secret scan over the git history
+    cmds:
+      - gitleaks git --no-banner --redact
+
+  check:spelling:
+    desc: English text uses American spelling. A line marked spelling-ok with a reason is exempt
+    cmds:
+      - python scripts/check_spelling.py
+
+  check:wording:
+    desc: Prose has none of the patterns of machine-sounding text. A line marked wording-ok with a reason is exempt
+    cmds:
+      - python scripts/check_wording.py
+
+  check:yaml:
+    desc: YAML lint
+    cmds:
+      - yamllint .
 
   build:
     desc: Compile every package
     cmds:
       - go build ./...
 
-  lint:fmt:
-    desc: Go format check through golangci-lint
-    cmds:
-      - golangci-lint fmt --diff
-
-  lint:vet:
-    desc: Go vet
-    cmds:
-      - go vet ./...
-
-  lint:golangci:
-    desc: Go lint
-    cmds:
-      - golangci-lint run
-
-  lint:license:
-    desc: License header presence check for every Go and shell file
-    cmds:
-      # The file set comes from scripts/license-files.sh, shared with the CI
-      # job and lint:license-spdx. An empty set fails instead of passing.
-      - |
-        files=$(scripts/license-files.sh)
-        if [ -z "$files" ]; then
-          echo "no file matched scripts/license-files.sh, nothing was checked" >&2
-          exit 1
-        fi
-        printf '%s\n' "$files" | tr '\n' '\0' |
-          xargs -0 addlicense -check -c "Simon Ostendorf" -y 2026 -l apache -s=only
-
-  lint:license-spdx:
-    desc: Check that the SPDX identifier of every covered file names the license in LICENSE
-    cmds:
-      - scripts/check-license-spdx.sh
-
-  lint:markdown:
-    desc: Markdown lint
-    cmds:
-      - markdownlint-cli2 "**/*.md"
-
-  lint:yaml:
-    desc: YAML lint
-    cmds:
-      - yamllint .
-
-  lint:actions:
-    desc: GitHub Actions workflow lint
-    cmds:
-      - actionlint
-
-  lint:shell:
-    desc: Shell script lint
-    cmds:
-      - shellcheck scripts/*.sh
-
-  lint:secrets:
-    desc: Secret scan over the git history
-    cmds:
-      - gitleaks git --no-banner --redact
-
-  lint:vuln:
-    desc: Known vulnerabilities in the module's dependencies and the toolchain
-    cmds:
-      - govulncheck ./...
-
-  test:go:
-    desc: Go tests with the race detector and a coverage profile
-    cmds:
-      - go test -race -count=1 -coverprofile={{.COVERPROFILE}} ./...
-      - go tool cover -func={{.COVERPROFILE}} | tail -n 1
-
-  check:
-    desc: Every check, one after another
-    cmds:
-      - task: lint:fmt
-      - task: lint:vet
-      - task: lint:golangci
-      - task: lint:license
-      - task: lint:license-spdx
-      - task: lint:markdown
-      - task: lint:yaml
-      - task: lint:actions
-      - task: lint:shell
-      - task: lint:secrets
-      - task: test:go
-      - task: build
-      # Last: lint:vuln is the only target that needs the network, so an
-      # unreachable vulnerability database aborts the aggregate without
-      # taking a test result with it. CI runs the targets on their own.
-      - task: lint:vuln
-
   fmt:
-    desc: Format Go code
+    desc: Format the Go code and the Python scripts
     cmds:
-      - golangci-lint fmt
+      - golangci-lint fmt ./...
+      - ruff format scripts tests
+
+  fix:license-headers:
+    desc: Add the missing SPDX line to every source file, in the comment style of its type
+    cmds:
+      - python scripts/check_license_headers.py --fix
+
+  gitignore:sync:
+    desc: Render the managed region of the .gitignore again after a tool update
+    cmds:
+      - gitignore-sync sync

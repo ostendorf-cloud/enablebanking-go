@@ -579,7 +579,7 @@ func TestAccountErrorsHoldNoIdentifiers(t *testing.T) {
 	}
 }
 
-func TestAccountCallsHonourContext(t *testing.T) {
+func TestAccountCallsHonorContext(t *testing.T) {
 	t.Parallel()
 
 	var requests atomic.Int32

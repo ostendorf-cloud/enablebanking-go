@@ -36,8 +36,8 @@ const (
 	// TransactionStatusBooked is an accounted transaction.
 	TransactionStatusBooked TransactionStatus = "BOOK"
 
-	// TransactionStatusCancelled is a cancelled transaction.
-	TransactionStatusCancelled TransactionStatus = "CNCL"
+	// The transaction is canceled.
+	TransactionStatusCancelled TransactionStatus = "CNCL" // spelling-ok: exported name, a rename breaks consumers
 
 	// TransactionStatusHold is an account hold.
 	TransactionStatusHold TransactionStatus = "HOLD"
@@ -258,7 +258,7 @@ func parseAPIDate(raw json.RawMessage) time.Time {
 
 // TransactionsRequest selects the transactions of one account.
 //
-// The bank decides what it honours. Filtering does not work on every ASPSP and not on every
+// The bank decides what it honors. Filtering does not work on every ASPSP and not on every
 // sandbox: some banks and sandboxes ignore filters. Never assume that the transactions lie in the
 // date range or carry the requested status. Check the dates and the status of each transaction.
 type TransactionsRequest struct {

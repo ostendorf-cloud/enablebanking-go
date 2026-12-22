@@ -834,7 +834,7 @@ func TestTransactionsContextCancelBetweenPages(t *testing.T) {
 	}
 }
 
-func TestGetTransactionsCancelledContext(t *testing.T) {
+func TestGetTransactionsCanceledContext(t *testing.T) {
 	t.Parallel()
 
 	c, _ := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

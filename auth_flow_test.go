@@ -302,7 +302,7 @@ func TestStartAuthAPIError(t *testing.T) {
 	}
 }
 
-func TestStartAuthCancelledContext(t *testing.T) {
+func TestStartAuthCanceledContext(t *testing.T) {
 	t.Parallel()
 
 	c, _ := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
