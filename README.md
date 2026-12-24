@@ -1,145 +1,108 @@
-# enablebanking-go
+<!-- markdownlint-disable MD013 MD033 MD036 MD041 -->
+<div align="center">
 
-Go client for the Enable Banking API.
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/wordmark-dark.svg">
+    <img src=".github/assets/wordmark.svg" alt="enablebanking-go" height="48">
+  </picture>
+</h1>
 
-## What it does
+**A Go client for the account information flow of the Enable Banking API**
 
-- Signs the JWTs the API expects and sends authenticated requests.
-- Covers the account information flow: banks, authorization, sessions, accounts, balances and
-  transactions.
-- Returns typed errors you test with `errors.Is` and `errors.As`.
-- Holds no state. It has no storage, no scheduler and no HTTP handler for the callback.
+[![Release](https://img.shields.io/github/v/release/ostendorf-cloud/enablebanking-go?style=flat-square&labelColor=24292f&color=00656e)](https://github.com/ostendorf-cloud/enablebanking-go/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-00656e?style=flat-square&labelColor=24292f)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/ostendorf-cloud/enablebanking-go/check.yaml?label=CI&style=flat-square&labelColor=24292f)](https://github.com/ostendorf-cloud/enablebanking-go/actions/workflows/check.yaml)
+[![Scorecard](https://img.shields.io/ossf-scorecard/github.com/ostendorf-cloud/enablebanking-go?label=scorecard&style=flat-square&labelColor=24292f&color=00656e)](https://scorecard.dev/viewer/?uri=github.com/ostendorf-cloud/enablebanking-go)
 
-## Install
+**[📚 Documentation](docs/)** · **[🤝 Contributing](CONTRIBUTING.md)** · **[🔒 Security](SECURITY.md)**
 
-- The module needs Go 1.27.
+</div>
+
+---
+
+## ✨ What it is
+
+enablebanking-go is a Go module. Your program uses it to let a user authorize at their bank and to
+read accounts, balances and transactions through the Enable Banking API.
+
+- It signs the RS256 JWTs that the API expects and reuses a token for half of its lifetime.
+- `Transactions` is an iterator. It loads the next page when your loop reaches it.
+- An expired consent, a revoked consent, a rate limit and an unavailable bank each have their own
+  error for `errors.Is`.
+- It keeps no session and has no storage, no scheduler and no HTTP handler for the redirect. Your
+  program owns these parts.
+- It imports only the Go standard library.
+
+The module does not start payments. The [known limits](docs/03.concepts/2.known-limits.md) list what
+is not verified against the live API.
+
+## 🎯 Compared with other Go clients
+
+Another project fits better in these cases, as of December 24, 2026:
+
+- [marefr/enablebankinggo](https://github.com/marefr/enablebankinggo) also covers the Control Panel
+  API, sends PSU headers and reads the details of one transaction. You follow the continuation key of
+  transaction lists yourself.
+- [mheers/enablebanking-golang](https://github.com/mheers/enablebanking-golang) computes a
+  fingerprint per transaction to find duplicates and sends PSU headers. Its client stores the
+  session, and it collects up to 50 pages of transactions before it returns.
+- [KostLabs/go-enablebanking](https://github.com/KostLabs/go-enablebanking) reads any path of the API
+  with `GetRaw`. It has no call for transactions.
+- The [official samples](https://github.com/enablebanking/enablebanking-api-samples) show payment
+  initiation in Go. They are example code to copy, not a module to import.
+
+## 📦 Install
+
+You need Go 1.27 or newer, the id of your Enable Banking application and its RSA private key in PEM
+form.
 
 ```sh
 go get github.com/ostendorf-cloud/enablebanking-go
 ```
 
-## Use
+## 🚀 Quick start
 
-The snippets share `ctx`, `appID`, `pemBytes`, `state`, `code` and `err`. Check `err` after every
-call.
-
-### Build the client
-
-- `pemBytes` is the PEM of the application private key. Use `NewSignerFromReader` for a reader.
+`appID` is the application id and `pemKey` holds the bytes of the private key. The code prints how
+many German banks the API can connect to:
 
 ```go
-signer, err := enablebanking.NewSigner(appID, pemBytes)
-client, err := enablebanking.New(signer,
-    enablebanking.WithHTTPClient(&http.Client{Timeout: 20 * time.Second}),
-    enablebanking.WithTokenTTL(time.Hour),
-)
-```
-
-### Find a bank and start the authorization
-
-- `ValidUntil` must not exceed now plus `ASPSP.MaximumConsentValidity`.
-  Per the vendor reference, not verified against the live API.
-- `State` comes back unchanged as a query parameter on the redirect.
-  Per the vendor reference, not verified against the live API.
-- Use an unguessable `State` and compare it on return.
-
-```go
+signer, err := enablebanking.NewSigner(appID, pemKey)
+if err != nil {
+    return err
+}
+client, err := enablebanking.New(signer)
+if err != nil {
+    return err
+}
 banks, err := client.ListASPSPs(ctx, enablebanking.ListASPSPsOptions{Country: "DE"})
-bank := banks[0]
-
-auth, err := client.StartAuth(ctx, enablebanking.StartAuthRequest{
-    ASPSP:       enablebanking.ASPSPRef{Name: bank.Name, Country: bank.Country},
-    State:       state,
-    RedirectURL: "https://app.example.com/callback",
-    ValidUntil:  time.Now().Add(30 * 24 * time.Hour),
-})
-fmt.Println("send the user to", auth.URL)
+fmt.Println(len(banks), err)
 ```
 
-### Create the session
+[First request](docs/01.getting-started/3.first-request.md) has the complete program with imports and
+an HTTP timeout.
 
-- The caller owns the callback handler. The module has none.
-- The handler reads the authorization code from the redirect and passes it to `CreateSession`.
+## 📚 Documentation
 
-```go
-session, err := client.CreateSession(ctx, code)
+- [Connect a bank](docs/02.guides/1.connect-a-bank.md) covers the authorization, the redirect and the
+  session.
+- [Read transactions](docs/02.guides/4.read-transactions.md) covers the iterator and single pages.
+- [Client options](docs/04.reference/1.client-options.md) and [errors](docs/04.reference/3.errors.md)
+  are the reference.
+- [Versions and releases](docs/05.operations/1.versions-and-releases.md) explains how to pin a
+  version.
 
-fmt.Println(session.ValidUntil.Format(time.DateOnly)) // consent expiry, zero when unknown
-uid := session.Accounts[0].UID
-```
+The German pages are in [docs/de](docs/de/).
 
-- `Session.Accounts` can be empty. `AccountUIDs` holds the account ids then.
-- Store `session.ID` like a credential.
-- Store `ValidUntil` to warn the user before the consent ends.
+## 🤝 Contributing
 
-### Read accounts, balances and transactions
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build the module, run the checks and propose a
+change.
 
-```go
-details, err := client.GetAccountDetails(ctx, uid)
-fmt.Println(details.Currency)
+## 🔒 Security
 
-balances, err := client.GetBalances(ctx, uid)
-balance, ok := enablebanking.PickBalance(balances,
-    enablebanking.BalanceClosingBooked, enablebanking.BalanceInterimAvailable)
-if ok {
-    fmt.Println(balance.Amount.Value, balance.Amount.Currency)
-}
-```
+Report a vulnerability in private, as [SECURITY.md](SECURITY.md) describes.
 
-`Transactions` follows the continuation key page by page and stops at the first error.
+## 📄 License
 
-```go
-req := enablebanking.TransactionsRequest{
-    AccountUID: uid,
-    DateFrom:   time.Now().AddDate(0, -1, 0),
-}
-for tx, err := range client.Transactions(ctx, req) {
-    if err != nil {
-        return err
-    }
-    if tx.IsBooked() {
-        fmt.Println(tx.BookingDate.Format(time.DateOnly), tx.Amount.Value)
-    }
-}
-```
-
-`GetTransactions` fetches one page. Follow `ContinuationKey` yourself for control over paging.
-
-```go
-for {
-    page, err := client.GetTransactions(ctx, req)
-    if err != nil {
-        return err
-    }
-    for _, tx := range page.Transactions {
-        fmt.Println(tx.Amount.Value)
-    }
-    if page.ContinuationKey == "" {
-        break
-    }
-    req.ContinuationKey = page.ContinuationKey
-}
-```
-
-### End the session
-
-```go
-err = client.DeleteSession(ctx, session.ID)
-```
-
-## Documentation
-
-Start at [docs/index.md](docs/index.md). It holds the guides, the client options, the errors, the
-known limits and how a release is cut. German pages are in [docs/de](docs/de/index.md).
-
-## Development
-
-```sh
-task setup
-task check
-task --list
-```
-
-## License
-
-Apache-2.0, see [LICENSE](LICENSE).
+[Apache License 2.0](LICENSE).
