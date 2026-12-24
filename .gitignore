@@ -1,5 +1,5 @@
 # region gitignore-sync
-# stacks: core, agents, git, go, python, dotenv, vscode, intellij, macos, vim, linux, mise
+# stacks: core, agents, git, node, go, python, helm, nuxt, dotenv, vscode, intellij, macos, vim, linux, mise
 # ─────────────────────────────────────────
 
 # region core@v1
@@ -25,6 +25,18 @@
 *_REMOTE_*.txt
 # endregion
 
+# region node@v1
+node_modules
+dist
+coverage
+/logs
+*.log
+*.tsbuildinfo
+.eslintcache
+.npm
+*.tgz
+# endregion
+
 # region go@v1
 *.exe
 *.test
@@ -40,6 +52,17 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+# endregion
+
+# region helm@v1
+**/charts/*.tgz
+# endregion
+
+# region nuxt@v1
+.nuxt
+.output
+.nitro
+.data
 # endregion
 
 # region dotenv@v1
@@ -119,3 +142,5 @@ coverage.out
 # Credentials never belong in this repository. Tests generate a throwaway key.
 *.pem
 *.key
+# Build output and work area of the tasks.
+.task/

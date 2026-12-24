@@ -3,10 +3,20 @@ extends: default
 
 ignore:
   - .worktrees/
+  - node_modules/
+  - pnpm-lock.yaml
+  - .task/
+  - .output/
+  - .nuxt/
+  - charts/*/templates/
 
 rules:
   line-length:
     max: 140
+    # A task description and the comment that helm-docs reads for a chart value are one line each.
+    ignore:
+      - Taskfile.yaml
+      - charts/*/values.yaml
   document-start: disable
   truthy:
     allowed-values: ["true", "false", "on"]
