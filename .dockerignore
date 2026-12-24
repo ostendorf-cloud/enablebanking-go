@@ -7,8 +7,6 @@
 !docs
 !build/docs/build.env
 !build/docs/static-server.yaml
-!build/landing/build.env
-!build/landing/static-server.yaml
 **/node_modules
 **/.nuxt
 **/.output
