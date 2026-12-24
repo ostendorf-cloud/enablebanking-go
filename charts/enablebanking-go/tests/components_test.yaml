@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+suite: components and defaults
+templates:
+  - deployment.yaml
+tests:
+  - it: deploys the docs by default
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-enablebanking-go-docs
+
+  - it: turns the component off
+    set:
+      docs.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: has the hardened defaults
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65532
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          value: ["ALL"]
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: has both probes on the health endpoint
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /healthz
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /healthz
+      - isNull:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.scheme
+
+  # The test sets its own version, so a release that changes Chart.yaml cannot
+  # break it.
+  - it: takes the image tag from the chart
+    chart:
+      version: 9.9.9
+      appVersion: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/ostendorf-cloud/enablebanking-go-docs:9.9.9
+  - it: uses a digest when one is set
+    set:
+      docs.imageDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/ostendorf-cloud/enablebanking-go-docs@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+  - it: rejects a digest that is no digest
+    set:
+      docs.imageDigest: latest
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects a key the chart does not know
+    set:
+      docs.typo: x
+    asserts:
+      - failedTemplate: {}
+
+  - it: sets no resources by default
+    asserts:
+      - isNull:
+          path: spec.template.spec.containers[0].resources
+
+  - it: has no volume without TLS
+    asserts:
+      - isNull:
+          path: spec.template.spec.volumes

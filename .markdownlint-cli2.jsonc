@@ -1,5 +1,5 @@
 {
-  "ignores": ["**/node_modules/**", "**/CHANGELOG.md", "CLAUDE.md", ".worktrees/**"],
+  "ignores": ["**/node_modules/**", "**/CHANGELOG.md", "CLAUDE.md", ".worktrees/**", ".task/**", "**/.output/**", "**/.nuxt/**", "**/dist/**", "charts/*/README.md"],
   "config": {
     "MD013": {
       "line_length": 100,

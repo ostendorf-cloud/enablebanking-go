@@ -7,8 +7,8 @@ apply and are not repeated here.
 
 - Root package `enablebanking`: the client, JWT auth, typed errors and the API calls.
 - `doc.go`: package comment.
-- `auth.go`: `Signer`, RS256 JWTs from a PEM key given as bytes or a reader.
-- `client.go`: `Client`, options, request building, token cache and response decoding.
+- `auth.go`: `Signer`, RS256 JWTs.
+- `client.go`: `Client`, options, requests, token cache, decoding.
 - `errors.go`: `APIError`, the error kinds and the `Retry-After` handling.
 - `amount.go`: `Amount`, a money value kept as a decimal string.
 - `aspsp.go`: `ListASPSPs` and the `ASPSP` type.
@@ -16,12 +16,12 @@ apply and are not repeated here.
 - `session.go`: `CreateSession`, `GetSession`, `DeleteSession` and the `Session` type.
 - `account.go`: account details, balances and `PickBalance`.
 - `transaction.go`: `GetTransactions`, the `Transactions` iterator and the `Transaction` type.
-- `*_test.go`: tests next to each file, with a throwaway key and an `httptest` server.
-- `scripts/`: Python scripts for the checks (license headers, SPDX, commits, spelling, wording),
-  shared by the tasks and CI. Their tests are in `tests/`, run by `task check:scripts-test`.
-- `hooks/git/`: the `commit-msg` hook, a thin Python file that calls `scripts/commit_msg.py`.
-  `task setup` sets `core.hooksPath` to it.
-- `release-me.yaml`: release configuration. The module is released by tag only.
+- `*_test.go`: tests next to each file.
+- `scripts/`: Python scripts for checks, image and release. Their tests are in `tests/`.
+- `hooks/git/`: the `commit-msg` hook.
+- `docs/`, `apps/docs/`: documentation pages (English and German) and their duxt app.
+- `build/docs/`, `charts/enablebanking-go/`: the docs image and its chart.
+- `release-me.yaml`: the module is released by tag, the image and chart by the release workflow.
 
 ## Commands
 
@@ -29,6 +29,7 @@ apply and are not repeated here.
 task setup           # mise install and the commit-msg hook
 task check           # every check, in parallel
 task check:<name>    # one check, for example task check:go-test
+task dev:docs        # the docs site on 127.0.0.1:3100
 task --list          # one target per check: check:*, build, fmt, fix:*
 ```
 
@@ -48,5 +49,3 @@ task --list          # one target per check: check:*, build, fmt, fix:*
 
 - No `AGENTS.md` line limit job yet: the shared check needs a checksummed task include.
 - No `v0` major tag: the module is a library, consumers pin a version.
-- README carries Errors, Known limits and Releasing sections, because consumers need them beside
-  the usage.
