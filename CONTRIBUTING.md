@@ -20,6 +20,18 @@ task check:go-test
 The module is a library. `task build` compiles every package, and there is no binary. Use it
 from another module with `go get github.com/ostendorf-cloud/enablebanking-go`.
 
+## Documentation
+
+The pages are in `docs/` (English, the source) and `docs/de/` (German). The app that builds them is
+`apps/docs`.
+
+```sh
+task dev:docs
+```
+
+`task dev:docs` serves the site with reload on `127.0.0.1:3100`. A change that a user sees updates
+the pages in both languages.
+
 ## Checks
 
 ```sh
@@ -46,6 +58,13 @@ Each job is a required status of `main`.
 - `check:scripts-lint` and `check:scripts-test` cover the Python scripts and their tests.
 - `check:markdown`, `check:yaml` and `check:actions` lint Markdown, YAML and the workflows.
 - `check:secrets` scans the git history for secrets.
+- `check:docs-i18n`, `check:docs-links`, `check:docs-lint`, `check:docs-test` and
+  `check:docs-typecheck` cover the documentation and its app.
+- `check:chart-docs`, `check:chart-kubeconform`, `check:chart-lint` and `check:chart-unittest`
+  cover the chart in `charts/enablebanking-go`. `check:chart-kubeconform` needs the network.
+- `check:image` builds the docs image and runs it hardened. `check:chart-install` installs the chart
+  into a throwaway k3s cluster. Both need a container engine, `podman` unless `ENGINE` names another.
+  `check:chart-install` needs one that runs privileged containers.
 
 `task fmt` formats the Go code and the Python scripts.
 

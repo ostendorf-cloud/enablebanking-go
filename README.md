@@ -127,68 +127,10 @@ for {
 err = client.DeleteSession(ctx, session.ID)
 ```
 
-## Errors
+## Documentation
 
-Test a kind with `errors.Is`. Never match on error text.
-
-| Error | Meaning |
-| --- | --- |
-| `ErrConsentExpired` | The session expired. The user has to authorize again. |
-| `ErrConsentRevoked` | The session was revoked or closed. The user has to authorize again. |
-| `ErrRateLimited` | The bank refused the request. Wait for `RetryAfter`. |
-| `ErrUnauthorized` | The API did not accept the application credentials. |
-| `ErrBankUnavailable` | The bank did not answer or answered with an error. |
-| `ErrInvalidRequest` | The client refused the request before it sent anything. |
-| `ErrInvalidResponse` | The API answered success without what the call needs. |
-| `ErrContinuationLoop` | The API kept offering a next page without end. |
-
-- `RetryAfter` comes from the `Retry-After` header, as seconds or an HTTP date, capped at 24 hours.
-  It is six hours when the header is missing, unreadable, negative or a date that has passed.
-- The consumers plan for about four syncs per day per account. This is a planning figure.
-  The bank and the vendor set the real limit. It is not verified here.
-- `ErrInvalidRequest`, `ErrInvalidResponse` and `ErrContinuationLoop` are not `APIError` values.
-
-```go
-var apiErr *enablebanking.APIError
-switch {
-case errors.Is(err, enablebanking.ErrConsentExpired),
-    errors.Is(err, enablebanking.ErrConsentRevoked):
-    // Ask the user to authorize again.
-case errors.Is(err, enablebanking.ErrRateLimited) && errors.As(err, &apiErr):
-    time.Sleep(apiErr.RetryAfter) // or schedule the next sync after it
-case errors.As(err, &apiErr):
-    fmt.Println(apiErr.Op, apiErr.Status, apiErr.Code)
-}
-```
-
-## Known limits
-
-- The module holds no state. The caller stores sessions, consent expiry and sync times.
-- The module logs nothing by default. `WithLogger` logs operation, status and duration, never
-  tokens, identifiers or bodies.
-- Banks and sandboxes do not honor every date or status filter. Check dates and status of each
-  transaction.
-- Response fields are modeled from the vendor reference. They have not run against the live API.
-  `Raw` holds the original JSON of every top level response type.
-- Money values are decimal strings in `Amount.Value`. Parse them with a decimal type.
-
-## Configuration
-
-- The private key comes from the caller as bytes or a reader. The module never reads a path.
-- The application id is the first argument of `NewSigner`.
-
-| Option | Purpose | Default |
-| --- | --- | --- |
-| `WithBaseURL` | Base URL, for example an `httptest` server | `https://api.enablebanking.com` |
-| `WithHTTPClient` | HTTP client | 30 second timeout |
-| `WithLogger` | `slog` logger | discards everything |
-| `WithTokenTTL` | Lifetime of the JWTs, at most 24 hours | one hour |
-
-- Whether sandbox applications use another host is not verified here. Set `WithBaseURL` if they do.
-- `WithBaseURL` accepts `https`, and `http` only for `127.0.0.1`, `::1` and `localhost`.
-  It rejects user information.
-- The default HTTP client does not follow redirects. A 3xx response comes back as an `APIError`.
-  A client passed to `WithHTTPClient` should set `CheckRedirect` to return `http.ErrUseLastResponse`.
+Start at [docs/index.md](docs/index.md). It holds the guides, the client options, the errors, the
+known limits and how a release is cut. German pages are in [docs/de](docs/de/index.md).
 
 ## Development
 
@@ -197,12 +139,6 @@ task setup
 task check
 task --list
 ```
-
-## Releasing
-
-- `release-me` opens a release pull request from the Conventional Commits on `main`.
-- Merging it tags the version. The module is released by tag only.
-- Versions below 1.0 may change the API. See the tags for the current version.
 
 ## License
 
