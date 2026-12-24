@@ -3,6 +3,12 @@ version: "3"
 
 vars:
   COVERPROFILE: coverage.out
+  # The container engine. Override it from the environment, for example ENGINE=docker.
+  ENGINE: '{{.ENGINE | default "podman"}}'
+  # Written into the labels of the images that the tasks build.
+  VERSION: '{{.VERSION | default "dev"}}'
+  REVISION:
+    sh: git rev-parse --short=12 HEAD 2>/dev/null || echo unknown
 
 tasks:
   setup:
@@ -17,15 +23,26 @@ tasks:
     deps:
       - check:actions
       - check:build
+      - check:chart-docs
+      - check:chart-install
+      - check:chart-kubeconform
+      - check:chart-lint
+      - check:chart-unittest
       - check:commit-signatures
       - check:commit-signoff
       - check:commit-subjects
+      - check:docs-i18n
+      - check:docs-links
+      - check:docs-lint
+      - check:docs-test
+      - check:docs-typecheck
       - check:gitignore
       - check:go-lint
       - check:go-mod
       - check:go-test
       - check:go-vet
       - check:go-vuln
+      - check:image
       - check:license-headers
       - check:license-spdx
       - check:markdown
@@ -45,6 +62,77 @@ tasks:
     desc: Every package compiles
     cmds:
       - task: build
+
+  check:chart-docs:
+    desc: Fails when the README of the chart is not the one helm-docs writes
+    vars:
+      TMP:
+        sh: mktemp -d
+    cmds:
+      - defer: rm -rf "{{.TMP}}"
+      - helm-docs --chart-search-root charts --log-level error --dry-run > "{{.TMP}}/README.md"
+      - git diff --no-index --exit-code -- charts/enablebanking-go/README.md "{{.TMP}}/README.md"
+
+  check:chart-install:
+    desc: Installs the chart into a throwaway k3s cluster in a container, with the NetworkPolicy controller on, with the image built from this tree, in both layouts with the network policy on. Runs helm test, requests the pages of the site from a pod, proves a pod of another namespace is refused, upgrades and tests again. Needs a container engine that can run privileged containers
+    cmds:
+      - python scripts/chart_install.py --engine {{.ENGINE}}
+
+  check:chart-kubeconform:
+    desc: The rendered chart is valid Kubernetes, with the minimal values, with a host, with a path and with the hardening off
+    vars:
+      SCHEMAS: "https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af/{{`{{.Group}}`}}/{{`{{.ResourceKind}}`}}_{{`{{.ResourceAPIVersion}}`}}.json"
+    cmds:
+      - for: [minimal-values.yaml, hosts-values.yaml, one-host-values.yaml, hardening-off-values.yaml]
+        cmd: helm template site charts/enablebanking-go --values charts/enablebanking-go/ci/{{.ITEM}} | kubeconform -strict -summary -kubernetes-version 1.33.0 -schema-location default -schema-location "{{.SCHEMAS}}" -
+
+  check:chart-lint:
+    desc: Lint of the chart with every values file in ci/
+    cmds:
+      - ct lint --charts charts/enablebanking-go --check-version-increment=false --validate-maintainers=false --validate-chart-schema=false --validate-yaml=false
+
+  check:chart-unittest:
+    desc: Unit tests of the chart templates
+    deps: [install:helm-unittest]
+    env:
+      HELM_PLUGINS: "{{.ROOT_DIR}}/.task/helm-plugins"
+    cmds:
+      - helm unittest charts/enablebanking-go
+
+  check:docs-i18n:
+    desc: Both languages of the documentation have the same pages, the front matter is complete and a translation keeps the structure
+    deps: [install:web]
+    cmds:
+      - pnpm --filter @enablebanking-go/docs exec node scripts/check-i18n.ts
+
+  check:docs-lint:
+    desc: ESLint of the documentation app
+    deps: [prepare:docs]
+    cmds:
+      - pnpm --filter @enablebanking-go/docs exec eslint .
+
+  check:docs-links:
+    desc: No broken internal link or anchor, no page without a title or description. Builds the site first, because the report reads the pages of the build
+    deps: [build:docs]
+    cmds:
+      - pnpm --filter @enablebanking-go/docs exec node scripts/check-links.ts
+
+  check:docs-test:
+    desc: Tests of the checks of the documentation app
+    deps: [install:web]
+    cmds:
+      - pnpm --filter @enablebanking-go/docs exec node --test tests/*.test.ts
+
+  check:docs-typecheck:
+    desc: Type check of the scripts and the tests of the documentation app
+    deps: [prepare:docs]
+    cmds:
+      - pnpm --filter @enablebanking-go/docs exec tsc -p .
+
+  check:image:
+    desc: Builds the docs image and runs it read-only, without capabilities and without network, then with a published port. Needs a container engine
+    cmds:
+      - python scripts/image_check.py --engine {{.ENGINE}}
 
   check:commit-signatures:
     desc: GitHub reports every commit of the pull request as verified. Skipped outside a pull request
@@ -165,3 +253,84 @@ tasks:
     desc: Render the managed region of the .gitignore again after a tool update
     cmds:
       - gitignore-sync sync
+
+  install:web:
+    desc: Install the packages of the web workspace from the lockfile
+    run: once
+    cmds:
+      - pnpm install --frozen-lockfile
+
+  install:helm-unittest:
+    desc: Install the helm-unittest plugin at a pinned version into .task/helm-plugins, after a checksum check
+    run: once
+    env:
+      HELM_PLUGINS: "{{.ROOT_DIR}}/.task/helm-plugins"
+    cmds:
+      - python scripts/install_helm_plugin.py
+
+  image:docs:
+    desc: Build the docs image as localhost/enablebanking-go-docs:dev
+    cmds:
+      - "{{.ENGINE}} build --file build/docs/Containerfile --build-arg VERSION={{.VERSION}} --build-arg REVISION={{.REVISION}} --tag localhost/enablebanking-go-docs:dev ."
+
+  release:verify:
+    desc: Check that RELEASE_TAG is a release tag on main and matches the version of the chart. Runs only in the release workflow
+    cmds:
+      - python scripts/release.py verify
+
+  release:image:
+    desc: Build the release image of the docs locally for amd64 and arm64 with QEMU, without pushing
+    vars:
+      NAME: '{{.NAME | default "docs"}}'
+    cmds:
+      - python scripts/release.py image {{.NAME}}
+
+  release:image-platform:
+    desc: Build one platform (linux/amd64 or linux/arm64) of a release image and push it by digest. Runs only in the release workflow, needs RELEASE_TAG and REPO_OWNER
+    vars:
+      NAME: '{{.NAME | default "docs"}}'
+      PLATFORM: '{{.PLATFORM | default "linux/amd64"}}'
+    cmds:
+      - python scripts/release.py image-platform {{.NAME}} {{.PLATFORM}}
+
+  release:image-manifest:
+    desc: Create the index of a release image from the digests of its platforms, tag it with the version and sign it. Runs only in the release workflow, needs RELEASE_TAG and REPO_OWNER
+    vars:
+      NAME: '{{.NAME | default "docs"}}'
+    cmds:
+      - python scripts/release.py image-manifest {{.NAME}}
+
+  release:chart:
+    desc: Package the chart into dist/. With PUBLISH=true push it as OCI and sign it. Needs RELEASE_TAG and REPO_OWNER
+    vars:
+      PUBLISH: '{{.PUBLISH | default "false"}}'
+    cmds:
+      - python scripts/release.py {{if eq .PUBLISH "true"}}--publish {{end}}chart
+
+  release:publish:
+    desc: Make the draft GitHub release public once the image and the chart are in the registry. Runs only in the release workflow
+    cmds:
+      - python scripts/release.py publish
+
+  prepare:docs:
+    desc: Generate the types and the ESLint config of the documentation site
+    run: once
+    deps: [install:web]
+    cmds:
+      - pnpm --filter @enablebanking-go/docs exec nuxt prepare
+
+  build:docs:
+    desc: Build the documentation as static files in apps/docs/.output/public, with the placeholders of its image
+    run: once
+    # Without .nuxt, the build and nuxt prepare write the same directory, so prepare runs first.
+    deps: [prepare:docs]
+    cmds:
+      - python scripts/site_build.py build docs
+
+  dev:docs:
+    desc: Start the documentation site with reload on 127.0.0.1
+    deps: [install:web]
+    vars:
+      DOCS_PORT: '{{.DOCS_PORT | default "3100"}}'
+    cmds:
+      - pnpm --filter @enablebanking-go/docs exec nuxt dev --host 127.0.0.1 --port {{.DOCS_PORT}}
