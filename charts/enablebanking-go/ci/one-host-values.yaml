@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# A host with a path: the documentation at /docs. Both routing resources are on, metrics and the
+# One host: the landing page at the root, the documentation at /docs. Both routing resources are on, metrics and the
 # network policy are on.
 ingressEnabled: true
 ingressClassName: nginx
@@ -12,6 +12,9 @@ networkPolicyMetricsFrom:
   - namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: monitoring
+landing:
+  ingressHost: example.com
+  ingressTlsSecret: example-tls
 docs:
   ingressHost: example.com
   ingressPath: /docs

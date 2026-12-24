@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 suite: components and defaults
+# The cases here are about the documentation. landing_test.yaml holds those of the landing page.
+set:
+  landing.enabled: false
 templates:
   - deployment.yaml
 tests:

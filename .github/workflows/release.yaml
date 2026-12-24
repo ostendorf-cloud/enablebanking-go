@@ -2,13 +2,13 @@
 #
 # release-me opens and updates the release pull request. The merge of that pull request is the
 # approval: this workflow then tags the commit and creates the release as a draft. It builds,
-# signs and publishes the docs image with its SBOM and provenance, and the chart. Only when both
-# are there does it make the release public. Nobody runs a release by hand. The Go module needs
+# signs and publishes the docs and the landing image with their SBOM and provenance, and the chart.
+# Only when all of them are there does it make the release public. Nobody runs a release by hand. The Go module needs
 # only the tag.
 #
-# The image is built per platform, at the same time, on a runner of that platform: amd64 on
-# ubuntu-latest and arm64 on ubuntu-24.04-arm, without QEMU. A merge job then creates the index
-# from the digests, tags it with the version and signs it. The chart waits for it.
+# Each image is built per platform, at the same time, on a runner of that platform: amd64 on
+# ubuntu-latest and arm64 on ubuntu-24.04-arm, without QEMU. A merge job for each image then creates the
+# index from the digests, tags it with the version and signs it. The chart waits for it.
 #
 # A manual run with a tag repeats the publish for that existing tag, for example after a failure.
 # It works only on the default branch, and the tag must be on the default branch and have a
@@ -20,8 +20,8 @@
 # GitHub App that is installed on this repository with write access to contents, pull requests
 # and issues.
 #
-# After the first release the packages enablebanking-go-docs and charts/enablebanking-go must be
-# made public in the settings of GitHub, so that the image and the chart can be pulled without a
+# After the first release the packages enablebanking-go-docs, enablebanking-go-landing and
+# charts/enablebanking-go must be made public in the settings of GitHub, so that the images and the chart can be pulled without a
 # pull secret.
 name: release
 
@@ -137,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [docs]
+        name: [docs, landing]
         arch: [amd64, arm64]
         include:
           - {arch: amd64, platform: linux/amd64, runner: ubuntu-latest}
@@ -168,9 +168,11 @@ jobs:
       # so the revision label is unchanged. The repository is public, so the fetch needs no
       # credential.
       - name: Take the build recipe from the commit of the run
+        env:
+          CONTAINERFILE: build/${{ matrix.name }}/Containerfile
         run: |
           git fetch --depth=1 origin "$GITHUB_SHA"
-          git checkout "$GITHUB_SHA" -- build/docs/Containerfile
+          git checkout "$GITHUB_SHA" -- "$CONTAINERFILE"
       - run: task release:image-platform NAME=${{ matrix.name }} PLATFORM=${{ matrix.platform }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -181,7 +183,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # One job joins the digests of the platforms into the index, tags it with the version and signs
+  # One job for each image joins the digests of the platforms into the index, tags it with the version and signs
   # it.
   image-manifest:
     needs: [release, image-platform]
@@ -194,7 +196,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [docs]
+        name: [docs, landing]
     permissions:
       contents: read
       packages: write
@@ -225,7 +227,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # The chart comes after the image it points at.
+  # The chart comes after the images it points at.
   chart:
     needs: [release, image-manifest]
     if: >-
@@ -258,7 +260,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # The release becomes public only when the image and the chart are there.
+  # The release becomes public only when the images and the chart are there.
   publish:
     needs: [release, chart]
     if: >-

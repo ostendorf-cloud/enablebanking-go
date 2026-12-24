@@ -1,5 +1,5 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
-{{- range $component := list "docs" }}
+{{- range $component := list "landing" "docs" }}
 {{- $values := index $.Values $component }}
 {{- if $values.enabled }}
 {{- $ctx := dict "root" $ "component" $component }}

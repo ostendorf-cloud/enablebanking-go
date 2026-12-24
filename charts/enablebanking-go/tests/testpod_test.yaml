@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 suite: the test pods request the Service
+# The cases here are about the documentation. landing_test.yaml holds those of the landing page.
+set:
+  landing.enabled: false
 templates:
   - templates/tests/test-health.yaml
 tests:

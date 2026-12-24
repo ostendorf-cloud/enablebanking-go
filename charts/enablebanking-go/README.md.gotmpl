@@ -2,12 +2,14 @@
 
 {{ template "chart.description" . }}
 
-The image starts from the static-server base image, so it runs read-only as user 65532 and needs no
-volume.
+The chart deploys the landing page and the documentation. Each image starts from the static-server
+base image, so it runs read-only as user 65532 and needs no volume.
 
 The chart creates no routing resource by default. Turn on `ingressEnabled` or `httpRouteEnabled` and
-set `docs.ingressHost`, with `docs.ingressPath` when the site lives below a path. The public address
-of the site is a setting of the running image, so one image runs in every layout.
+set `landing.ingressHost` and `docs.ingressHost`, with `ingressPath` when a site lives below a path.
+The public address of a site is a setting of the running image, so one image runs in every layout.
+The landing page links the documentation at the public address of the `docs` component, or at
+`landing.docsUrl`.
 
 ```sh
 helm install enablebanking-go oci://ghcr.io/ostendorf-cloud/charts/enablebanking-go \

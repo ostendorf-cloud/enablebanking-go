@@ -198,6 +198,11 @@ class Build(unittest.TestCase):
         self.assertIn("ghcr.io/owner/enablebanking-go-docs:1.2.3", command)
         self.assertIn("build/docs/Containerfile", command)
 
+    def test_the_landing_image_has_its_own_name_and_containerfile(self) -> None:
+        command = release.build_command("landing", "1.2.3", REVISION, "Owner", "now")
+        self.assertIn("ghcr.io/owner/enablebanking-go-landing:1.2.3", command)
+        self.assertIn("build/landing/Containerfile", command)
+
     def test_the_base_of_the_containerfile_is_not_overridden(self) -> None:
         command = release.build_command("docs", "1.2.3", REVISION, "Owner", "now")
         self.assertFalse(any(part.startswith("BASE=") for part in command))
