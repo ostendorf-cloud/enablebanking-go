@@ -1,0 +1,119 @@
+{
+  "app": {
+    "name": "enablebanking-go"
+  },
+  "a11y": {
+    "skip": "Skip to the content"
+  },
+  "preferences": {
+    "languageCurrent": "Language: {name}",
+    "theme": "Theme",
+    "themeCurrent": "Theme: {name}"
+  },
+  "theme": {
+    "system": "System",
+    "light": "Light",
+    "dark": "Dark"
+  },
+  "copy": {
+    "label": "Copy to the clipboard",
+    "done": "Copied"
+  },
+  "meta": {
+    "title": "enablebanking-go: a Go client for the Enable Banking API",
+    "description": "A Go module for the account information flow of the Enable Banking API: it signs the JWTs and reads banks, sessions, accounts, balances and transactions. Apache-2.0."
+  },
+  "nav": {
+    "label": "Main",
+    "home": "enablebanking-go, to the top of the page",
+    "docs": "Documentation",
+    "repository": "Source repository on GitHub"
+  },
+  "hero": {
+    "title": "A Go client for the Enable Banking API",
+    "lead": "Let a user authorize at their bank, then read accounts, balances and transactions from your Go program.",
+    "installTitle": "Install the module",
+    "docs": "Read the documentation",
+    "source": "View the source",
+    "windowTitle": "Print the booked transactions of the last month",
+    "pictureAlt": "The name enablebanking-go, the headline and the go get command of the module"
+  },
+  "features": {
+    "eyebrow": "Features",
+    "title": "What the module does for your program",
+    "intro": "Your program keeps the storage, the schedule and the redirect handler.",
+    "state": {
+      "title": "No state",
+      "text": "The module has no storage, no scheduler and no callback handler. It caches only the token it signed."
+    },
+    "context": {
+      "title": "A context on every call",
+      "text": "Every API call takes a context.Context, so your program sets the deadline and can cancel the request."
+    },
+    "errors": {
+      "title": "Typed errors",
+      "text": "Test an error with errors.Is and errors.As. You never match on a message."
+    },
+    "log": {
+      "title": "Nothing secret in the log",
+      "text": "Logging is off by default. A logger you pass in gets the operation, the status, the duration and the success of each call at debug level."
+    },
+    "pages": {
+      "title": "One loop for all pages",
+      "text": "Range over Transactions. It follows the continuation key from page to page."
+    }
+  },
+  "how": {
+    "eyebrow": "How it works",
+    "title": "From your application id to the transactions",
+    "intro": "You need an Enable Banking application and its RSA private key.",
+    "step1": {
+      "title": "Create a signer",
+      "text": "Pass your application id and your private key to NewSigner, then create a client with the signer."
+    },
+    "step2": {
+      "title": "Send the user to the bank",
+      "text": "StartAuth returns the address of the bank page. Your program redirects the user there."
+    },
+    "step3": {
+      "title": "Create the session",
+      "text": "The bank sends the user back with a code. CreateSession turns the code into a session."
+    },
+    "step4": {
+      "title": "Read the accounts",
+      "text": "Read account details, balances and transactions with the account ids of the session."
+    }
+  },
+  "license": {
+    "eyebrow": "License and security",
+    "title": "Apache-2.0",
+    "text": "You may use, change and ship the module under the terms of the Apache License 2.0.",
+    "security": "You pass the private key in as bytes or a reader. The module stores nothing and never logs tokens or session ids.",
+    "link": "Read the license",
+    "reportTitle": "Report a vulnerability",
+    "reportText": "Write to security{'@'}ostendorf.cloud. Please do not open a public issue.",
+    "reportLink": "Send an email"
+  },
+  "closing": {
+    "title": "Connect your first bank",
+    "text": "The documentation starts with a program that lists the banks of a country.",
+    "docs": "Read the documentation",
+    "source": "View the source"
+  },
+  "footer": {
+    "label": "Footer",
+    "copyright": "© 2026 Simon Ostendorf",
+    "docs": "Documentation",
+    "github": "GitHub",
+    "license": "License",
+    "legalLabel": "Legal",
+    "imprint": "Imprint",
+    "privacy": "Privacy",
+    "newTab": "(opens in a new tab)"
+  },
+  "error": {
+    "title": "This page does not exist",
+    "text": "The address is wrong or the page has moved.",
+    "home": "Go to the start page"
+  }
+}

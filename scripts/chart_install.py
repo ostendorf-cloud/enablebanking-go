@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Installs the chart into a throwaway k3s cluster with the images built from this tree.
 
-It builds the docs image, starts k3s in a privileged container with its NetworkPolicy controller
-on, imports the image, and installs the chart once for each layout of its values (the site at the
-root of its own host, and below a path), with the NetworkPolicy of the chart on. It waits until the
-pods and jobs are ready, runs `helm test`, and requests the pages through the Service from a pod of
-an allowed namespace. The cluster has no ingress controller, so a request goes to the Service with
-the path that the host would send. The pages must carry the public address of the layout. A pod of
-another namespace must be refused. The release is then upgraded and tested again. The cluster is
-deleted at the end, also after a failure.
+It builds the docs and the landing image, starts k3s in a privileged container with its
+NetworkPolicy controller on, imports the images, and installs the chart once for each layout of its
+values (each site at the root of its own host, and the documentation below a path of the host of the
+landing page), with the NetworkPolicy of the chart on. It waits until the pods and jobs are ready,
+runs `helm test`, and requests the pages through the Service from a pod of an allowed namespace. The
+cluster has no ingress controller, so a request goes to the Service with the path that the host
+would send. The pages must carry the public address of the layout. A pod of another namespace must
+be refused. The release is then upgraded and tested again. The cluster is deleted at the end, also
+after a failure.
 
 Usage:
     python scripts/chart_install.py [--engine podman]
@@ -34,6 +35,8 @@ CLUSTER = "enablebanking-go-ci"
 NAMESPACE = "enablebanking-go"
 RELEASE = "site"
 DOCS = "localhost/enablebanking-go-docs:local"
+LANDING = "localhost/enablebanking-go-landing:local"
+IMAGES = {"docs": DOCS, "landing": LANDING}
 K3S_IMAGE = "docker.io/rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956"  # noqa: E501 - an image reference with its digest
 # The namespace of the allowed client, and the namespace of a pod that the policy must refuse.
 CLIENT_NAMESPACE = "enablebanking-go-client"
@@ -63,6 +66,9 @@ LAYOUTS: dict[str, tuple[str, list[Expectation]]] = {
             Expectation(
                 "docs", "/robots.txt", "Sitemap: https://docs.example.com/sitemap_index.xml"
             ),
+            Expectation("landing", "/en-US/", 'href="https://example.com/en-US/"'),
+            Expectation("landing", "/de-DE/", 'href="https://docs.example.com/de-DE"'),
+            Expectation("landing", "/robots.txt", "Sitemap: https://example.com/sitemap.xml"),
         ],
     ),
     "one-host": (
@@ -77,15 +83,21 @@ LAYOUTS: dict[str, tuple[str, list[Expectation]]] = {
                 "docs", "/docs/robots.txt", "Sitemap: https://example.com/docs/sitemap_index.xml"
             ),
             Expectation("docs", "/docs/", "/docs/getting-started/what-is-enablebanking-go"),
+            Expectation("landing", "/en-US/", 'href="https://example.com/en-US/"'),
+            Expectation("landing", "/en-US/", 'href="https://example.com/docs"'),
+            Expectation(
+                "landing", "/robots.txt", "Sitemap: https://example.com/docs/sitemap_index.xml"
+            ),
         ],
     ),
 }
 
 
 def build_commands(engine: str) -> list[list[str]]:
-    """The build of the image, on the base image that its Containerfile pins."""
+    """The builds of the images, each on the base image that its Containerfile pins."""
     return [
-        [engine, "build", "-f", "build/docs/Containerfile", "-t", DOCS, "."],
+        [engine, "build", "-f", f"build/{name}/Containerfile", "-t", image, "."]
+        for name, image in IMAGES.items()
     ]
 
 
@@ -107,7 +119,7 @@ def install_command(values_file: str) -> list[str]:
         "--set", "networkPolicyEnabled=true",
         "--set-json", f"networkPolicyIngressFrom={json.dumps([source], separators=(',', ':'))}",
     ]  # fmt: skip
-    for component, image in (("docs", DOCS),):
+    for component, image in IMAGES.items():
         repository, _, tag = image.rpartition(":")
         command += [
             "--set", f"{component}.imageRepository={repository}",
@@ -248,11 +260,11 @@ def load_image(engine: str, image: str) -> None:
 
 
 def load_images(engine: str) -> None:
-    for image in (DOCS,):
+    for image in IMAGES.values():
         load_image(engine, image)
     listed = run([engine, "exec", CLUSTER, "ctr", "--namespace", "k8s.io", "images", "list",
                   "--quiet"])  # fmt: skip
-    for image in (DOCS,):
+    for image in IMAGES.values():
         if image not in listed.split():
             raise RuntimeError(f"the cluster does not list {image} after the import:\n{listed}")
 
@@ -294,7 +306,7 @@ def fetch(namespace: str, component: str, path: str) -> str:
 def check_policy(name: str) -> list[str]:
     """A pod of another namespace must not reach the Services."""
     findings: list[str] = []
-    for component in ("docs",):
+    for component in IMAGES:
         try:
             run([
                 "kubectl", "--namespace", OTHER_NAMESPACE, "exec", "client", "--", "curl",

@@ -32,6 +32,22 @@ task dev:docs
 `task dev:docs` serves the site with reload on `127.0.0.1:3100`. A change that a user sees updates
 the pages in both languages.
 
+## Landing page
+
+The landing page is the app `apps/landing`. Its texts are in `apps/landing/i18n/locales/`.
+
+```sh
+task dev:landing
+```
+
+`task dev:landing` serves the page with reload on `127.0.0.1:3200`. The pictures for link previews
+are committed files. After you change the headline (`hero.title`), run `task landing:og-images`.
+`task landing:screenshots` writes screenshots of both languages and color modes into
+`.task/screenshots`.
+
+The code on the page is a code block of the documentation. `check:landing-test` fails when the two
+differ.
+
 ## Checks
 
 ```sh
@@ -60,11 +76,17 @@ Each job is a required status of `main`.
 - `check:secrets` scans the git history for secrets.
 - `check:docs-i18n`, `check:docs-links`, `check:docs-lint`, `check:docs-test` and
   `check:docs-typecheck` cover the documentation and its app.
+- `check:landing-e2e`, `check:landing-i18n`, `check:landing-lint`, `check:landing-test` and
+  `check:landing-typecheck` cover the landing page. `check:landing-e2e` runs the browser tests
+  against `static-server`, which `mise` installs.
+- `check:seo` builds the landing page and the documentation and reads their search engine data
+  from `static-server`.
 - `check:chart-docs`, `check:chart-kubeconform`, `check:chart-lint` and `check:chart-unittest`
   cover the chart in `charts/enablebanking-go`. `check:chart-kubeconform` needs the network.
-- `check:image` builds the docs image and runs it hardened. `check:chart-install` installs the chart
-  into a throwaway k3s cluster. Both need a container engine, `podman` unless `ENGINE` names another.
-  `check:chart-install` needs one that runs privileged containers.
+- `check:image` builds the docs and the landing image and runs each hardened.
+  `check:chart-install` installs the chart into a throwaway k3s cluster. Both need a container
+  engine, `podman` unless `ENGINE` names another. `check:chart-install` needs one that runs
+  privileged containers.
 
 `task fmt` formats the Go code and the Python scripts.
 

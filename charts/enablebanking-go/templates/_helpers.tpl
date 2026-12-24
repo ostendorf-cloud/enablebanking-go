@@ -18,7 +18,7 @@
 {{- end }}
 {{- end }}
 
-{{/* The name of a component resource. Argument: dict "root" . "component" "docs" */}}
+{{/* The name of a component resource. Argument: dict "root" . "component" "landing" */}}
 {{- define "enablebanking-go.componentName" -}}
 {{- printf "%s-%s" (include "enablebanking-go.fullname" .root) .component | trunc 63 | trimSuffix "-" }}
 {{- end }}
@@ -27,7 +27,7 @@
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
-{{/* Argument: dict "root" . "component" "docs" */}}
+{{/* Argument: dict "root" . "component" "landing" */}}
 {{- define "enablebanking-go.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "enablebanking-go.name" .root }}
 app.kubernetes.io/instance: {{ .root.Release.Name }}
@@ -44,7 +44,7 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{/* The names of the enabled components, separated by commas. */}}
 {{- define "enablebanking-go.enabled" -}}
 {{- $enabled := list }}
-{{- range $name := list "docs" }}
+{{- range $name := list "landing" "docs" }}
 {{- if (index $.Values $name).enabled }}{{ $enabled = append $enabled $name }}{{ end }}
 {{- end }}
 {{- join "," $enabled -}}
@@ -71,6 +71,16 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{/* The path of a routing rule: the path, or / at the root of a host. */}}
 {{- define "enablebanking-go.rulePath" -}}
 {{- if . -}}{{ . }}{{- else -}}/{{- end -}}
+{{- end }}
+
+{{/* The address of the documentation for the landing page: the value, or the enabled docs component, or empty. */}}
+{{- define "enablebanking-go.docsUrl" -}}
+{{- if not .Values.landing.showDocsLink -}}
+{{- else if .Values.landing.docsUrl -}}
+{{- trimSuffix "/" .Values.landing.docsUrl -}}
+{{- else if .Values.docs.enabled -}}
+{{- include "enablebanking-go.publicUrl" .Values.docs -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -115,7 +125,7 @@ seccompProfile:
 
 {{/* The variables the chart sets itself. extraEnv may not name one of them. */}}
 {{- define "enablebanking-go.ownedEnv" -}}
-STATIC_SERVER_LISTEN_ADDR STATIC_SERVER_PUBLIC_URL STATIC_SERVER_VAR_IMPRINT_URL STATIC_SERVER_VAR_PRIVACY_URL STATIC_SERVER_METRICS_LISTEN_ADDR STATIC_SERVER_TLS_CERT_FILE STATIC_SERVER_TLS_KEY_FILE STATIC_SERVER_BEHIND_TLS_PROXY STATIC_SERVER_LOG_LEVEL STATIC_SERVER_DIR STATIC_SERVER_MANIFEST STATIC_SERVER_MODE
+STATIC_SERVER_LISTEN_ADDR STATIC_SERVER_PUBLIC_URL STATIC_SERVER_VAR_IMPRINT_URL STATIC_SERVER_VAR_PRIVACY_URL STATIC_SERVER_VAR_DOCS_URL STATIC_SERVER_VAR_REPOSITORY_URL STATIC_SERVER_METRICS_LISTEN_ADDR STATIC_SERVER_TLS_CERT_FILE STATIC_SERVER_TLS_KEY_FILE STATIC_SERVER_BEHIND_TLS_PROXY STATIC_SERVER_LOG_LEVEL STATIC_SERVER_DIR STATIC_SERVER_MANIFEST STATIC_SERVER_MODE
 {{- end }}
 
 {{/* Fails when extraEnv names a variable that the chart owns, any other setting of the server
@@ -131,7 +141,7 @@ allowed unless the chart sets it. Argument: the list. */}}
 {{- end }}
 
 {{/* The environment of the server container of a component, as the items of an env list.
-Argument: dict "root" . "component" "docs" "values" <component values> */}}
+Argument: dict "root" . "component" "landing" "values" <component values> */}}
 {{- define "enablebanking-go.containerEnv" -}}
 {{- $values := .values }}
 - name: STATIC_SERVER_LISTEN_ADDR
@@ -145,6 +155,12 @@ Argument: dict "root" . "component" "docs" "values" <component values> */}}
   value: {{ .root.Values.imprintUrl | quote }}
 - name: STATIC_SERVER_VAR_PRIVACY_URL
   value: {{ .root.Values.privacyUrl | quote }}
+{{- if eq .component "landing" }}
+- name: STATIC_SERVER_VAR_DOCS_URL
+  value: {{ include "enablebanking-go.docsUrl" .root | quote }}
+- name: STATIC_SERVER_VAR_REPOSITORY_URL
+  value: {{ $values.repositoryUrl | quote }}
+{{- end }}
 {{- if $values.metricsEnabled }}
 - name: STATIC_SERVER_METRICS_LISTEN_ADDR
   value: "0.0.0.0:9091"

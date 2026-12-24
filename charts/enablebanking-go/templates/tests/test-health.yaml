@@ -5,7 +5,7 @@ Service that points nowhere fails the test. It asks for the health path and for 
 the base path, and expects the status 200 and the security headers on both. With TLS it checks the
 certificate of the secret against the server name. The image of the test is a value of the chart.
 */}}
-{{- range $component := list "docs" }}
+{{- range $component := list "landing" "docs" }}
 {{- $values := index $.Values $component }}
 {{- if $values.enabled }}
 {{- $ctx := dict "root" $ "component" (printf "test-%s" $component) }}

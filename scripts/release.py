@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The publish steps of a release: the image and the chart.
+"""The publish steps of a release: the images and the chart.
 
 The release workflow calls these steps through the tasks `release:verify`,
 `release:image-platform`, `release:image-manifest`, `release:chart` and `release:publish`.
@@ -16,16 +16,16 @@ The tag comes from RELEASE_TAG, for example `v1.2.3`. The registry owner comes
 from REPO_OWNER and is written in lower case. The revision is the full commit
 hash of the checkout. The image gets one tag: the version. No tag moves.
 
-The image starts from the static-server base image that its Containerfile pins by digest.
+Each image starts from the static-server base image that its Containerfile pins by digest.
 
 A step completes what is missing and never overwrites: an image or a chart that is already
 in the registry is only signed if it has no signature.
 
 Usage:
     python scripts/release.py verify
-    python scripts/release.py image docs
-    python scripts/release.py image-platform docs linux/amd64|linux/arm64
-    python scripts/release.py image-manifest docs
+    python scripts/release.py image docs|landing
+    python scripts/release.py image-platform docs|landing linux/amd64|linux/arm64
+    python scripts/release.py image-manifest docs|landing
     python scripts/release.py [--publish] chart
     python scripts/release.py publish
 """
@@ -51,6 +51,7 @@ CHART_FILE = Path(__file__).resolve().parent.parent / "charts" / CHART_NAME / "C
 # The images: the Containerfile and the name in the registry.
 IMAGES = {
     "docs": ("build/docs/Containerfile", "enablebanking-go-docs"),
+    "landing": ("build/landing/Containerfile", "enablebanking-go-landing"),
 }
 IMAGE_PLATFORMS = ("linux/amd64", "linux/arm64")
 DIGEST_DIR = Path(__file__).resolve().parent.parent / "dist" / "digests"

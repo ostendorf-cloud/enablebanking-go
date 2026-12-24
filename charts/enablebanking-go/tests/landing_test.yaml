@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: Apache-2.0
+suite: the landing page
+templates:
+  - deployment.yaml
+set:
+  docs.enabled: false
+tests:
+  - it: is deployed by default with its image
+    chart:
+      version: 9.9.9
+      appVersion: 9.9.9
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-enablebanking-go-landing
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/ostendorf-cloud/enablebanking-go-landing:9.9.9
+
+  - it: can be turned off
+    set:
+      landing.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: has the hardened defaults
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65532
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          value: ["ALL"]
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: sets the public address and the legal links
+    set:
+      landing.ingressHost: example.com
+      landing.ingressTlsSecret: tls
+      imprintUrl: https://example.com/imprint
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATIC_SERVER_PUBLIC_URL
+            value: https://example.com
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATIC_SERVER_VAR_IMPRINT_URL
+            value: https://example.com/imprint
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATIC_SERVER_VAR_PRIVACY_URL
+            value: ""
+
+  - it: links the public repository by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATIC_SERVER_VAR_REPOSITORY_URL
+            value: https://github.com/ostendorf-cloud/enablebanking-go
+
+  - it: takes the docs address from the docs component
+    set:
+      docs.enabled: true
+      docs.ingressHost: docs.example.com
+      docs.ingressTlsSecret: tls
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-enablebanking-go-landing
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATIC_SERVER_VAR_DOCS_URL
+            value: https://docs.example.com
+
+  - it: lets a docs address win and drops a trailing slash
+    set:
+      landing.docsUrl: https://example.org/docs/
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATIC_SERVER_VAR_DOCS_URL
+            value: https://example.org/docs
+
+  - it: has no docs link without the docs component and without an address
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATIC_SERVER_VAR_DOCS_URL
+            value: ""
+
+  - it: has no docs link when the link is off
+    set:
+      landing.showDocsLink: false
+      landing.docsUrl: https://example.org/docs
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATIC_SERVER_VAR_DOCS_URL
+            value: ""
+
+  - it: rejects a variable that the chart sets itself
+    set:
+      landing.extraEnv:
+        - name: STATIC_SERVER_VAR_DOCS_URL
+          value: https://example.org
+    asserts:
+      - failedTemplate:
+          errorPattern: STATIC_SERVER_VAR_DOCS_URL is set by the chart
+
+  - it: rejects its own security context while the hardening is on
+    set:
+      landing.securityContext.privileged: true
+    asserts:
+      - failedTemplate: {}
+---
+suite: the routes of the landing page
+templates:
+  - ingress.yaml
+  - httproute.yaml
+values:
+  - ../ci/one-host-values.yaml
+set:
+  docs.enabled: false
+tests:
+  - it: routes the root of the host to the landing page
+    template: ingress.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.rules[0].http.paths[0].path
+          value: /
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: RELEASE-NAME-enablebanking-go-landing
+  - it: has the same route as an HTTPRoute
+    template: httproute.yaml
+    asserts:
+      - equal:
+          path: spec.rules[0].matches[0].path.value
+          value: /

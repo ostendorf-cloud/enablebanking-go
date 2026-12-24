@@ -1,5 +1,5 @@
 # region gitignore-sync
-# stacks: core, agents, git, node, go, python, helm, nuxt, dotenv, vscode, intellij, macos, vim, linux, mise
+# stacks: core, agents, git, node, go, python, helm, playwright, nuxt, dotenv, vscode, intellij, macos, vim, linux, mise
 # ─────────────────────────────────────────
 
 # region core@v1
@@ -56,6 +56,13 @@ htmlcov/
 
 # region helm@v1
 **/charts/*.tgz
+# endregion
+
+# region playwright@v1
+test-results/
+playwright-report/
+blob-report/
+.last-run.json
 # endregion
 
 # region nuxt@v1

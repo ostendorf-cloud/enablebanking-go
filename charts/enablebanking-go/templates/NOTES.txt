@@ -1,15 +1,15 @@
 enablebanking-go is installed: {{ include "enablebanking-go.enabled" . | replace "," ", " }}.
 {{- if not (or .Values.ingressEnabled .Values.httpRouteEnabled) }}
 
-No Ingress and no HTTPRoute were created. To reach the site from your machine:
+No Ingress and no HTTPRoute were created. To reach a site from your machine:
 
-{{- range $component := list "docs" }}
+{{- range $component := list "landing" "docs" }}
 {{- if (index $.Values $component).enabled }}
-  kubectl --namespace {{ $.Release.Namespace }} port-forward service/{{ include "enablebanking-go.componentName" (dict "root" $ "component" $component) }} 8080:3000
+  kubectl --namespace {{ $.Release.Namespace }} port-forward service/{{ include "enablebanking-go.componentName" (dict "root" $ "component" $component) }} {{ ternary 8080 8081 (eq $component "landing") }}:3000
 {{- end }}
 {{- end }}
 {{- end }}
-{{- range $component := list "docs" }}
+{{- range $component := list "landing" "docs" }}
 {{- $values := index $.Values $component }}
 {{- if and $values.enabled (not (include "enablebanking-go.publicUrl" $values)) }}
 

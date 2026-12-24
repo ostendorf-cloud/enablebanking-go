@@ -1,6 +1,6 @@
 {{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
 {{- /* The metrics port has a Service of its own, so an operator who publishes the HTTP Service never publishes the metrics. */}}
-{{- range $component := list "docs" }}
+{{- range $component := list "landing" "docs" }}
 {{- $values := index $.Values $component }}
 {{- if and $values.enabled $values.metricsEnabled }}
 {{- $ctx := dict "root" $ "component" $component }}

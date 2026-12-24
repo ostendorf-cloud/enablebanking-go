@@ -16,9 +16,9 @@ class Layouts(unittest.TestCase):
         for values, _ in chart_install.LAYOUTS.values():
             self.assertTrue((chart_install.CHART / "ci" / values).is_file(), values)
 
-    def test_every_layout_asks_the_site(self) -> None:
+    def test_every_layout_asks_both_sites(self) -> None:
         for _, expectations in chart_install.LAYOUTS.values():
-            self.assertEqual({e.component for e in expectations}, {"docs"})
+            self.assertEqual({e.component for e in expectations}, {"docs", "landing"})
 
 
 class NegativeCase(unittest.TestCase):
@@ -45,13 +45,15 @@ class Commands(unittest.TestCase):
         self.assertIn("docs.imagePullPolicy=Never", command)
         self.assertIn("docs.imageTag=local", command)
         self.assertIn("docs.imageRepository=localhost/enablebanking-go-docs", command)
+        self.assertIn("landing.imagePullPolicy=Never", command)
+        self.assertIn("landing.imageRepository=localhost/enablebanking-go-landing", command)
 
     def test_the_install_leaves_out_the_httproutes_that_the_cluster_cannot_hold(self) -> None:
         self.assertIn("httpRouteEnabled=false", chart_install.install_command("hosts-values.yaml"))
 
-    def test_the_image_is_built_on_the_base_of_its_containerfile(self) -> None:
+    def test_the_images_are_built_on_the_base_of_their_containerfiles(self) -> None:
         commands = chart_install.build_commands("podman")
-        self.assertEqual(len(commands), 1)
+        self.assertEqual(len(commands), 2)
         for command in commands:
             self.assertNotIn("--build-arg", command)
             self.assertEqual(command[-1], ".")
