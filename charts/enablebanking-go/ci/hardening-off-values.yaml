@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The hardening is off, for a platform that assigns the user itself.
+docs:
+  hardeningEnabled: false
+  podSecurityContext:
+    fsGroup: 1000
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]

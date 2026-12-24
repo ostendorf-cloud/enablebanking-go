@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# A host with a path: the documentation at /docs. Both routing resources are on, metrics and the
+# network policy are on.
+ingressEnabled: true
+ingressClassName: nginx
+httpRouteEnabled: true
+httpRouteParentRefs:
+  - name: gateway
+    namespace: infra
+networkPolicyEnabled: true
+networkPolicyMetricsFrom:
+  - namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: monitoring
+docs:
+  ingressHost: example.com
+  ingressPath: /docs
+  ingressTlsSecret: example-tls
+  metricsEnabled: true
