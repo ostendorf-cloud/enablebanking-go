@@ -27,10 +27,10 @@
   ],
   "customManagers": [
     {
-      "description": "The static-server base image of the docs image: the default of ARG BASE, with its tag and digest.",
+      "description": "The static-server base image of the docs and the landing image: the default of ARG BASE, with its tag and digest.",
       "customType": "regex",
       "managerFilePatterns": [
-        "/^build/docs/Containerfile$/"
+        "/^build/(docs|landing)/Containerfile$/"
       ],
       "matchStrings": [
         "ARG BASE=(?<depName>[^:@\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"

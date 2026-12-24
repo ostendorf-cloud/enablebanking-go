@@ -1,0 +1,119 @@
+{
+  "app": {
+    "name": "enablebanking-go"
+  },
+  "a11y": {
+    "skip": "Zum Inhalt springen"
+  },
+  "preferences": {
+    "languageCurrent": "Sprache: {name}",
+    "theme": "Farbschema",
+    "themeCurrent": "Farbschema: {name}"
+  },
+  "theme": {
+    "system": "System",
+    "light": "Hell",
+    "dark": "Dunkel"
+  },
+  "copy": {
+    "label": "In die Zwischenablage kopieren",
+    "done": "Kopiert"
+  },
+  "meta": {
+    "title": "enablebanking-go: ein Go-Client für die Enable-Banking-API",
+    "description": "Ein Go-Modul für den Kontoinformationsablauf der Enable-Banking-API: Es signiert die JWTs und liest Banken, Sessions, Konten, Salden und Umsätze. Apache-2.0."
+  },
+  "nav": {
+    "label": "Hauptnavigation",
+    "home": "enablebanking-go, zum Seitenanfang",
+    "docs": "Dokumentation",
+    "repository": "Quellcode auf GitHub"
+  },
+  "hero": {
+    "title": "Ein Go-Client für die Enable-Banking-API",
+    "lead": "Lass Nutzer den Zugriff bei ihrer Bank freigeben und lies dann Konten, Salden und Umsätze aus deinem Go-Programm.",
+    "installTitle": "Modul installieren",
+    "docs": "Dokumentation lesen",
+    "source": "Quellcode ansehen",
+    "windowTitle": "Die gebuchten Umsätze des letzten Monats ausgeben",
+    "pictureAlt": "Der Name enablebanking-go, die Überschrift und der go-get-Befehl des Moduls"
+  },
+  "features": {
+    "eyebrow": "Funktionen",
+    "title": "Was das Modul für dein Programm tut",
+    "intro": "Speicherung, Zeitplan und der Handler für die Weiterleitung bleiben in deinem Programm.",
+    "state": {
+      "title": "Kein Zustand",
+      "text": "Das Modul hat keinen Speicher, keinen Scheduler und keinen Callback-Handler. Es behält nur das Token, das es signiert hat."
+    },
+    "context": {
+      "title": "Ein Context bei jedem Aufruf",
+      "text": "Jeder API-Aufruf nimmt einen context.Context. Dein Programm setzt damit die Frist und kann die Anfrage abbrechen."
+    },
+    "errors": {
+      "title": "Typisierte Fehler",
+      "text": "Prüfe einen Fehler mit errors.Is und errors.As. Du vergleichst nie den Fehlertext."
+    },
+    "log": {
+      "title": "Nichts Geheimes im Log",
+      "text": "Das Logging ist standardmäßig aus. Ein eigener Logger bekommt je Aufruf Operation, Status, Dauer und Erfolg auf der Stufe debug."
+    },
+    "pages": {
+      "title": "Eine Schleife für alle Seiten",
+      "text": "Iteriere mit range über Transactions. Es folgt dem Fortsetzungsschlüssel von Seite zu Seite."
+    }
+  },
+  "how": {
+    "eyebrow": "So funktioniert es",
+    "title": "Von der Anwendungs-ID zu den Umsätzen",
+    "intro": "Du brauchst eine Anwendung bei Enable Banking und ihren privaten RSA-Schlüssel.",
+    "step1": {
+      "title": "Signer anlegen",
+      "text": "Gib Anwendungs-ID und privaten Schlüssel an NewSigner und lege mit dem Signer einen Client an."
+    },
+    "step2": {
+      "title": "Zur Bank weiterleiten",
+      "text": "StartAuth liefert die Adresse der Seite der Bank. Dein Programm leitet die Person dorthin weiter."
+    },
+    "step3": {
+      "title": "Session anlegen",
+      "text": "Die Bank leitet mit einem Code zurück. CreateSession macht aus dem Code eine Session."
+    },
+    "step4": {
+      "title": "Konten lesen",
+      "text": "Lies Kontodetails, Salden und Umsätze mit den Konto-IDs der Session."
+    }
+  },
+  "license": {
+    "eyebrow": "Lizenz und Sicherheit",
+    "title": "Apache-2.0",
+    "text": "Du darfst das Modul nach den Bedingungen der Apache License 2.0 nutzen, ändern und ausliefern.",
+    "security": "Den privaten Schlüssel übergibst du als Bytes oder Reader. Das Modul speichert nichts und schreibt nie Tokens oder Session-IDs ins Log.",
+    "link": "Lizenz lesen",
+    "reportTitle": "Sicherheitslücke melden",
+    "reportText": "Schreib an security{'@'}ostendorf.cloud. Bitte öffne kein öffentliches Issue.",
+    "reportLink": "E-Mail senden"
+  },
+  "closing": {
+    "title": "Verbinde deine erste Bank",
+    "text": "Die Dokumentation beginnt mit einem Programm, das die Banken eines Landes auflistet.",
+    "docs": "Dokumentation lesen",
+    "source": "Quellcode ansehen"
+  },
+  "footer": {
+    "label": "Fußzeile",
+    "copyright": "© 2026 Simon Ostendorf",
+    "docs": "Dokumentation",
+    "github": "GitHub",
+    "license": "Lizenz",
+    "legalLabel": "Rechtliches",
+    "imprint": "Impressum",
+    "privacy": "Datenschutz",
+    "newTab": "(öffnet in neuem Tab)"
+  },
+  "error": {
+    "title": "Diese Seite gibt es nicht",
+    "text": "Die Adresse ist falsch oder die Seite ist umgezogen.",
+    "home": "Zur Startseite"
+  }
+}

@@ -24,3 +24,6 @@ kubectl = "1.37.4"
 # mise's go backend, still pinned here and installed by "mise install" in CI
 # like every other tool.
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
+# The server that serves the built sites in check:landing-e2e and check:seo. Its version is the one of
+# the base image in both Containerfiles, and tests/test_site_build.py compares them.
+"go:github.com/ostendorf-cloud/static-server/cmd/static-server" = "0.2.0"

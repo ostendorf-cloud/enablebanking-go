@@ -20,8 +20,9 @@ apply and are not repeated here.
 - `scripts/`: Python scripts for checks, image and release. Their tests are in `tests/`.
 - `hooks/git/`: the `commit-msg` hook.
 - `docs/`, `apps/docs/`: documentation pages (English and German) and their duxt app.
-- `build/docs/`, `charts/enablebanking-go/`: the docs image and its chart.
-- `release-me.yaml`: the module is released by tag, the image and chart by the release workflow.
+- `apps/landing/`: the landing page (English and German), a Nuxt app.
+- `build/docs/`, `build/landing/`, `charts/enablebanking-go/`: the two images and their one chart.
+- `release-me.yaml`: the module is released by tag, the images and chart by the release workflow.
 
 ## Commands
 
@@ -30,6 +31,7 @@ task setup           # mise install and the commit-msg hook
 task check           # every check, in parallel
 task check:<name>    # one check, for example task check:go-test
 task dev:docs        # the docs site on 127.0.0.1:3100
+task dev:landing     # the landing page on 127.0.0.1:3200
 task --list          # one target per check: check:*, build, fmt, fix:*
 ```
 

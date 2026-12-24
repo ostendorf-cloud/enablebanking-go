@@ -169,6 +169,10 @@ class Commands(unittest.TestCase):
         self.assertEqual(command[-1], ".")
         self.assertNotIn("--build-arg", command)
         self.assertIn("build/docs/Containerfile", command)
+        self.assertIn(
+            "build/landing/Containerfile",
+            image_check.build_site_command("podman", "landing", "img"),
+        )
 
     def test_every_image_has_a_page_a_prefix_and_settings(self) -> None:
         for name in image_check.SITE_IMAGES:
@@ -176,6 +180,17 @@ class Commands(unittest.TestCase):
             self.assertIn(name, image_check.PREFIXES)
             self.assertIn(name, image_check.EXAMPLE_ENV)
             self.assertTrue(image_check.PAGES[name].startswith(image_check.PREFIXES[name] or "/"))
+
+
+class Links(unittest.TestCase):
+    def test_the_docs_link_of_the_landing_page_is_looked_for(self) -> None:
+        page = '<a href="https://docs.example.com">docs</a>'
+        self.assertEqual(image_check.link_findings("landing", page), [])
+        self.assertEqual(
+            image_check.link_findings("landing", "<html>"),
+            ["landing: the start page does not link https://docs.example.com"],
+        )
+        self.assertEqual(image_check.link_findings("docs", "<html>"), [])
 
 
 class Assets(unittest.TestCase):

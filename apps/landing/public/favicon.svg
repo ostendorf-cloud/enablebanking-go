@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="enablebanking-go">
+  <style>
+    .tile { fill: #00656e }
+    .ink { fill: #ffffff }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #5ecbcb }
+      .ink { fill: #10201f }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" rx="7"/>
+  <path class="ink" d="M16 5 27 11v2H5v-2z"/>
+  <path class="ink" d="M8 15h3v8H8zM14.5 15h3v8h-3zM21 15h3v8h-3zM5 24h22v3H5z"/>
+</svg>

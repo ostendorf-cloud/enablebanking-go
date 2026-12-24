@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Builds the docs image and runs it as hardened as a user can.
+"""Builds the docs and the landing image and runs each as hardened as a user can.
 
 The check fails when the image has a shell, runs as root, lacks a label, does not start
 with a read-only file system, all capabilities dropped and no network, does not answer
 its health check, or does not stop with exit code 0 on SIGTERM. A second run publishes
 the port on the loopback address and reads real answers: the start page, the values that the
-environment of the container sets, the security headers and `/healthz`.
+environment of the container sets, the security headers and `/healthz`. The landing page must also
+link the documentation.
 
-The image starts from the base image that its Containerfile pins. The check builds from the
+Each image starts from the base image that its Containerfile pins. The check builds from the
 root of the repository.
 
 Usage:
@@ -28,13 +29,19 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SITE_IMAGES = ("docs",)
+SITE_IMAGES = ("docs", "landing")
 # The page that the published run of the image is asked for, and the path the site lives below.
-PAGES = {"docs": "/docs/getting-started/what-is-enablebanking-go"}
-PREFIXES = {"docs": "/docs"}
+PAGES = {"docs": "/docs/getting-started/what-is-enablebanking-go", "landing": "/en-US/"}
+PREFIXES = {"docs": "/docs", "landing": ""}
 EXAMPLE_ENV: Mapping[str, Mapping[str, str]] = {
     "docs": {"STATIC_SERVER_PUBLIC_URL": "https://example.com/docs"},
+    "landing": {
+        "STATIC_SERVER_PUBLIC_URL": "https://example.com",
+        "STATIC_SERVER_VAR_DOCS_URL": "https://docs.example.com",
+    },
 }
+# The variable of an address that the start page must link, for the images that need one.
+LINKS = {"landing": "STATIC_SERVER_VAR_DOCS_URL"}
 REQUIRED_LABELS = (
     "org.opencontainers.image.title",
     "org.opencontainers.image.source",
@@ -46,7 +53,7 @@ HEALTH_WAIT_SECONDS = 20
 
 
 def build_site_command(engine: str, name: str, image: str) -> list[str]:
-    """The build of the docs image, from the root of the repository."""
+    """The build of one image, from the root of the repository."""
     return [engine, "build", "--file", f"build/{name}/Containerfile", "--tag", image, "."]
 
 
@@ -212,6 +219,14 @@ def asset_findings(name: str, body: str, prefix: str, base: str) -> list[str]:
     return findings
 
 
+def link_findings(name: str, body: str) -> list[str]:
+    """A finding when the start page does not link the address that the environment sets."""
+    variable = LINKS.get(name)
+    if variable is None or f'href="{EXAMPLE_ENV[name][variable]}"' in body:
+        return []
+    return [f"{name}: the start page does not link {EXAMPLE_ENV[name][variable]}"]
+
+
 def check_published(engine: str, name: str, container: str) -> list[str]:
     """Reads real answers from an image that publishes its port."""
     base = f"http://{published_address(engine, container)}"
@@ -226,6 +241,7 @@ def check_published(engine: str, name: str, container: str) -> list[str]:
     public = EXAMPLE_ENV[name]["STATIC_SERVER_PUBLIC_URL"]
     if f'rel="canonical" href="{public}' not in body:
         findings.append(f"{name}: the canonical link does not carry {public}")
+    findings += link_findings(name, body)
     findings += asset_findings(name, body, PREFIXES[name], base)
     if fetch(prefix + "/healthz")[0] != 200:
         findings.append(f"{name}: /healthz does not answer 200")

@@ -43,12 +43,18 @@ tasks:
       - check:go-vet
       - check:go-vuln
       - check:image
+      - check:landing-e2e
+      - check:landing-i18n
+      - check:landing-lint
+      - check:landing-test
+      - check:landing-typecheck
       - check:license-headers
       - check:license-spdx
       - check:markdown
       - check:scripts-lint
       - check:scripts-test
       - check:secrets
+      - check:seo
       - check:spelling
       - check:wording
       - check:yaml
@@ -74,7 +80,7 @@ tasks:
       - git diff --no-index --exit-code -- charts/enablebanking-go/README.md "{{.TMP}}/README.md"
 
   check:chart-install:
-    desc: Installs the chart into a throwaway k3s cluster in a container, with the NetworkPolicy controller on, with the image built from this tree, in both layouts with the network policy on. Runs helm test, requests the pages of the site from a pod, proves a pod of another namespace is refused, upgrades and tests again. Needs a container engine that can run privileged containers
+    desc: Installs the chart into a throwaway k3s cluster in a container, with the NetworkPolicy controller on, with the images built from this tree, in both layouts with the network policy on. Runs helm test, requests the pages of the sites from a pod, proves a pod of another namespace is refused, upgrades and tests again. Needs a container engine that can run privileged containers
     cmds:
       - python scripts/chart_install.py --engine {{.ENGINE}}
 
@@ -130,9 +136,45 @@ tasks:
       - pnpm --filter @enablebanking-go/docs exec tsc -p .
 
   check:image:
-    desc: Builds the docs image and runs it read-only, without capabilities and without network, then with a published port. Needs a container engine
+    desc: Builds the docs and the landing image and runs each read-only, without capabilities and without network, then with a published port. Needs a container engine
     cmds:
       - python scripts/image_check.py --engine {{.ENGINE}}
+
+  check:landing-e2e:
+    desc: Browser tests of the landing page against the pinned static-server, in both languages and color modes, with an accessibility scan
+    deps: [build:landing, install:web-browsers]
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec playwright test
+
+  check:landing-i18n:
+    desc: Both languages of the landing page have the same keys, no key is unused and no template holds fixed text
+    deps: [install:web]
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec node scripts/check-i18n.ts
+
+  check:landing-lint:
+    desc: ESLint of the landing page
+    deps: [prepare:landing]
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec eslint .
+
+  check:landing-test:
+    desc: Vitest tests of the settings, the head and the content of the landing page
+    deps: [prepare:landing]
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec vitest run
+
+  check:landing-typecheck:
+    desc: Type check of the landing page
+    deps: [prepare:landing]
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec vue-tsc --noEmit
+
+  check:seo:
+    desc: Search engine data of the landing page and the documentation, built as the images build them and served by the pinned static-server, on one origin with paths and on two origins
+    deps: [build:docs, build:landing]
+    cmds:
+      - python scripts/seo_check.py
 
   check:commit-signatures:
     desc: GitHub reports every commit of the pull request as verified. Skipped outside a pull request
@@ -268,6 +310,32 @@ tasks:
     cmds:
       - python scripts/install_helm_plugin.py
 
+  install:web-browsers:
+    desc: Install the browser of the browser tests
+    run: once
+    deps: [install:web]
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec playwright install {{if .CI}}--with-deps {{end}}chromium
+
+  image:landing:
+    desc: Build the landing image as localhost/enablebanking-go-landing:dev
+    cmds:
+      - "{{.ENGINE}} build --file build/landing/Containerfile --build-arg VERSION={{.VERSION}} --build-arg REVISION={{.REVISION}} --tag localhost/enablebanking-go-landing:dev ."
+
+  landing:og-images:
+    desc: Draw the pictures for link previews (1200 by 630 pixels, one for each language) into apps/landing/public/og
+    deps: [install:web]
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec node scripts/og-image.ts
+
+  landing:screenshots:
+    desc: Take screenshots of the landing page for review, in both languages and color modes at 1440 and 360 pixels, into OUT. Serves the build with the pinned static-server
+    deps: [build:landing, install:web-browsers]
+    vars:
+      OUT: '{{.OUT | default ".task/screenshots"}}'
+    cmds:
+      - python scripts/landing_screenshots.py "{{.OUT}}"
+
   image:docs:
     desc: Build the docs image as localhost/enablebanking-go-docs:dev
     cmds:
@@ -279,7 +347,7 @@ tasks:
       - python scripts/release.py verify
 
   release:image:
-    desc: Build the release image of the docs locally for amd64 and arm64 with QEMU, without pushing
+    desc: Build one release image (docs or landing) locally for amd64 and arm64 with QEMU, without pushing
     vars:
       NAME: '{{.NAME | default "docs"}}'
     cmds:
@@ -326,6 +394,29 @@ tasks:
     deps: [prepare:docs]
     cmds:
       - python scripts/site_build.py build docs
+
+  prepare:landing:
+    desc: Generate the types and the ESLint config of the landing page
+    run: once
+    deps: [install:web]
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec nuxt prepare
+
+  build:landing:
+    desc: Build the landing page as static files in apps/landing/.output/public, with the placeholders of its image
+    run: once
+    deps: [prepare:landing]
+    cmds:
+      - python scripts/site_build.py build landing
+      - python scripts/site_build.py verify landing
+
+  dev:landing:
+    desc: Start the landing page with reload on 127.0.0.1
+    deps: [install:web]
+    vars:
+      LANDING_PORT: '{{.LANDING_PORT | default "3200"}}'
+    cmds:
+      - pnpm --filter @enablebanking-go/landing exec nuxt dev --host 127.0.0.1 --port {{.LANDING_PORT}}
 
   dev:docs:
     desc: Start the documentation site with reload on 127.0.0.1
