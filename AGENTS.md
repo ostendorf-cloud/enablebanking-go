@@ -1,6 +1,6 @@
 # enablebanking-go
 
-Go client module for the Enable Banking API, shared by fintrack and solobill. The baseline rules
+Go client module for the Enable Banking API, shared by Cashflut and solobill. The baseline rules
 apply and are not repeated here.
 
 ## Layout
