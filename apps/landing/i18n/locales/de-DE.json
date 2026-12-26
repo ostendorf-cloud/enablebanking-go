@@ -43,8 +43,8 @@
     "title": "Was das Modul für dein Programm erledigt",
     "intro": "Um das Speichern, den Zeitplan und den Handler für die Weiterleitung kümmert sich dein Programm.",
     "state": {
-      "title": "Ohne Speicher und Scheduler",
-      "text": "Das Modul bringt weder einen Speicher noch einen Scheduler oder Callback-Handler mit. Es behält nur das Token, das es selbst signiert hat."
+      "title": "Speichern und Planen bleiben bei dir",
+      "text": "Das Modul speichert keine Daten und hat weder einen Scheduler noch einen Callback-Handler. Es behält nur das Token, das es selbst signiert hat."
     },
     "context": {
       "title": "Frist und Abbruch per Context",

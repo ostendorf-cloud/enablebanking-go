@@ -4,9 +4,10 @@ description: Ein Go-Client, um über die Enable-Banking-API Kontoinformationen a
 icon: lucide:landmark
 ---
 
-enablebanking-go ruft für dich die Enable-Banking-API auf, für Banken, Autorisierung, Sessions,
-Konten, Salden und Umsätze, und signiert die JWTs, die die API dabei erwartet. Was das im Einzelnen
-heißt, steht unter [Was ist enablebanking-go](/getting-started/what-is-enablebanking-go).
+Mit enablebanking-go nutzt du die Enable-Banking-API aus deinem Go-Programm. Das Modul deckt Banken,
+Autorisierung, Sessions, Konten, Salden und Umsätze ab und signiert die JWTs, die die API erwartet.
+Was das im Einzelnen heißt, steht unter
+[Was ist enablebanking-go](/getting-started/what-is-enablebanking-go).
 
 - Zum Einstieg [installierst du das Modul](/getting-started/install) und sendest deine
   [erste Anfrage](/getting-started/first-request).
