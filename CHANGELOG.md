@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.2.0](https://github.com/ostendorf-cloud/enablebanking-go/compare/v0.1.0...v0.2.0) (2026-12-26)
+
+### Features
+
+- add the landing page in English and German (#22)
+- add the documentation site in English and German (#19)
+
+### Bug Fixes
+
+- stop when a release or signature lookup is unclear (#24)
+
 ## v0.1.0 (2026-12-06)
 
 ### Features
