@@ -47,6 +47,28 @@ task --list          # one target per check: check:*, build, fmt, fix:*
 - No real credentials anywhere. Tests use a generated throwaway key and an `httptest` server.
 - Errors are typed and wrapped with `%w`. Callers never match on strings.
 
+## German terms
+
+German texts address the reader as "du".
+
+- transaction: der Umsatz, never "Transaktion"
+- balance: der Saldo, plural "die Salden"
+- consent: die Zustimmung
+- authorization: die Autorisierung, for the person "bei der Bank zustimmen"
+- session: die Session
+- redirect: die Weiterleitung, the setting is "die Redirect-URL"
+- continuation key: der Fortsetzungsschlüssel
+- sync: der Abruf
+- account information flow: "Kontoinformationen abrufen", never "Kontoinformationsablauf"
+- application id: die ID der Anwendung, "Anwendungs-ID" where space is short
+- zero time: der Nullwert von `time.Time`, never "Nullzeit"
+- token: das Token
+- rate limit: das Rate-Limit
+- state, stateless: word around it: "speichert nichts" and what your program stores, never "hält
+  keinen Zustand"
+- theme (menu): die Darstellung
+- repository: das Repository
+
 ## Deviations
 
 - No `AGENTS.md` line limit job yet: the shared check needs a checksummed task include.
