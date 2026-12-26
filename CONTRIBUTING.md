@@ -66,7 +66,8 @@ Each job is a required status of `main`.
   SPDX line that names the license in `LICENSE`. `task fix:license-headers` adds a missing line.
 - `check:commit-subjects` and `check:commit-signoff` check the commits of the range from
   `origin/main`. `check:commit-signatures` asks GitHub whether every commit of the pull request
-  is verified and does nothing outside a pull request.
+  is verified and does nothing outside a pull request. In a pull request run it fails when it
+  cannot read the commits or when they are not those of the event.
 - `check:spelling` and `check:wording` check the prose. Text uses American spelling.
 - `check:gitignore` fails when the `.gitignore` differs from the stacks in its managed region.
   `task gitignore:sync` renders the region again after a tool update. Own lines go below the
