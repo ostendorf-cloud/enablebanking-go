@@ -7,8 +7,8 @@
   },
   "preferences": {
     "languageCurrent": "Sprache: {name}",
-    "theme": "Farbschema",
-    "themeCurrent": "Farbschema: {name}"
+    "theme": "Darstellung",
+    "themeCurrent": "Darstellung: {name}"
   },
   "theme": {
     "system": "System",
@@ -21,84 +21,84 @@
   },
   "meta": {
     "title": "enablebanking-go: ein Go-Client für die Enable-Banking-API",
-    "description": "Ein Go-Modul für den Kontoinformationsablauf der Enable-Banking-API: Es signiert die JWTs und liest Banken, Sessions, Konten, Salden und Umsätze. Apache-2.0."
+    "description": "Ein Go-Client für die Enable-Banking-API, mit dem du Kontoinformationen abrufst. Er signiert die JWTs und liest Banken, Sessions, Konten, Salden und Umsätze. Apache-2.0."
   },
   "nav": {
     "label": "Hauptnavigation",
     "home": "enablebanking-go, zum Seitenanfang",
     "docs": "Dokumentation",
-    "repository": "Quellcode auf GitHub"
+    "repository": "Repository auf GitHub"
   },
   "hero": {
     "title": "Ein Go-Client für die Enable-Banking-API",
-    "lead": "Lass Nutzer den Zugriff bei ihrer Bank freigeben und lies dann Konten, Salden und Umsätze aus deinem Go-Programm.",
+    "lead": "Sobald jemand bei der eigenen Bank zugestimmt hat, liest dein Go-Programm Konten, Salden und Umsätze.",
     "installTitle": "Modul installieren",
     "docs": "Dokumentation lesen",
-    "source": "Quellcode ansehen",
-    "windowTitle": "Die gebuchten Umsätze des letzten Monats ausgeben",
+    "source": "Auf GitHub ansehen",
+    "windowTitle": "Gebuchte Umsätze des letzten Monats ausgeben",
     "pictureAlt": "Der Name enablebanking-go, die Überschrift und der go-get-Befehl des Moduls"
   },
   "features": {
     "eyebrow": "Funktionen",
-    "title": "Was das Modul für dein Programm tut",
-    "intro": "Speicherung, Zeitplan und der Handler für die Weiterleitung bleiben in deinem Programm.",
+    "title": "Was das Modul für dein Programm erledigt",
+    "intro": "Um das Speichern, den Zeitplan und den Handler für die Weiterleitung kümmert sich dein Programm.",
     "state": {
-      "title": "Kein Zustand",
-      "text": "Das Modul hat keinen Speicher, keinen Scheduler und keinen Callback-Handler. Es behält nur das Token, das es signiert hat."
+      "title": "Speichern und Planen bleiben bei dir",
+      "text": "Das Modul speichert keine Daten und hat weder einen Scheduler noch einen Callback-Handler. Es behält nur das Token, das es selbst signiert hat."
     },
     "context": {
-      "title": "Ein Context bei jedem Aufruf",
-      "text": "Jeder API-Aufruf nimmt einen context.Context. Dein Programm setzt damit die Frist und kann die Anfrage abbrechen."
+      "title": "Frist und Abbruch per Context",
+      "text": "Jeder API-Aufruf nimmt einen context.Context entgegen. Damit setzt dein Programm eine Frist und kann die Anfrage abbrechen."
     },
     "errors": {
       "title": "Typisierte Fehler",
-      "text": "Prüfe einen Fehler mit errors.Is und errors.As. Du vergleichst nie den Fehlertext."
+      "text": "Welcher Fehler vorliegt, prüfst du mit errors.Is und errors.As. Vergleiche dafür nie Fehlertexte."
     },
     "log": {
-      "title": "Nichts Geheimes im Log",
-      "text": "Das Logging ist standardmäßig aus. Ein eigener Logger bekommt je Aufruf Operation, Status, Dauer und Erfolg auf der Stufe debug."
+      "title": "Logging nur auf Wunsch",
+      "text": "Standardmäßig schreibt das Modul nichts ins Log. Wenn du einen eigenen Logger übergibst, bekommt er auf der Stufe debug zu jedem Aufruf Operation, Status, Dauer und Erfolg."
     },
     "pages": {
       "title": "Eine Schleife für alle Seiten",
-      "text": "Iteriere mit range über Transactions. Es folgt dem Fortsetzungsschlüssel von Seite zu Seite."
+      "text": "Eine Schleife mit range über Transactions liefert dir alle Seiten, denn das Modul folgt dem Fortsetzungsschlüssel selbst."
     }
   },
   "how": {
     "eyebrow": "So funktioniert es",
-    "title": "Von der Anwendungs-ID zu den Umsätzen",
+    "title": "Von der ID der Anwendung zu den Umsätzen",
     "intro": "Du brauchst eine Anwendung bei Enable Banking und ihren privaten RSA-Schlüssel.",
     "step1": {
       "title": "Signer anlegen",
-      "text": "Gib Anwendungs-ID und privaten Schlüssel an NewSigner und lege mit dem Signer einen Client an."
+      "text": "Übergib die Anwendungs-ID und den privaten Schlüssel an NewSigner und erstelle mit dem Signer einen Client."
     },
     "step2": {
       "title": "Zur Bank weiterleiten",
-      "text": "StartAuth liefert die Adresse der Seite der Bank. Dein Programm leitet die Person dorthin weiter."
+      "text": "StartAuth liefert die Adresse der Seite bei der Bank, auf die dein Programm die Person weiterleitet."
     },
     "step3": {
       "title": "Session anlegen",
-      "text": "Die Bank leitet mit einem Code zurück. CreateSession macht aus dem Code eine Session."
+      "text": "Die Bank schickt die Person mit einem Code zurück, und CreateSession macht daraus eine Session."
     },
     "step4": {
       "title": "Konten lesen",
-      "text": "Lies Kontodetails, Salden und Umsätze mit den Konto-IDs der Session."
+      "text": "Mit den Konto-IDs aus der Session liest du Kontodetails, Salden und Umsätze."
     }
   },
   "license": {
     "eyebrow": "Lizenz und Sicherheit",
     "title": "Apache-2.0",
-    "text": "Du darfst das Modul nach den Bedingungen der Apache License 2.0 nutzen, ändern und ausliefern.",
-    "security": "Den privaten Schlüssel übergibst du als Bytes oder Reader. Das Modul speichert nichts und schreibt nie Tokens oder Session-IDs ins Log.",
+    "text": "Unter der Apache License 2.0 darfst du das Modul nutzen, ändern und weitergeben.",
+    "security": "Den privaten Schlüssel übergibst du als Bytes oder Reader. Das Modul speichert nichts, und Tokens oder Session-IDs landen nie im Log.",
     "link": "Lizenz lesen",
     "reportTitle": "Sicherheitslücke melden",
-    "reportText": "Schreib an security{'@'}ostendorf.cloud. Bitte öffne kein öffentliches Issue.",
+    "reportText": "Schreib an security{'@'}ostendorf.cloud und öffne dafür bitte kein öffentliches Issue.",
     "reportLink": "E-Mail senden"
   },
   "closing": {
-    "title": "Verbinde deine erste Bank",
-    "text": "Die Dokumentation beginnt mit einem Programm, das die Banken eines Landes auflistet.",
+    "title": "Die erste Bank verbinden",
+    "text": "Am Anfang der Dokumentation steht ein Programm, das die Banken eines Landes auflistet.",
     "docs": "Dokumentation lesen",
-    "source": "Quellcode ansehen"
+    "source": "Auf GitHub ansehen"
   },
   "footer": {
     "label": "Fußzeile",
@@ -109,11 +109,11 @@
     "legalLabel": "Rechtliches",
     "imprint": "Impressum",
     "privacy": "Datenschutz",
-    "newTab": "(öffnet in neuem Tab)"
+    "newTab": "(öffnet in einem neuen Tab)"
   },
   "error": {
     "title": "Diese Seite gibt es nicht",
-    "text": "Die Adresse ist falsch oder die Seite ist umgezogen.",
+    "text": "Die Adresse ist falsch, oder die Seite ist umgezogen.",
     "home": "Zur Startseite"
   }
 }

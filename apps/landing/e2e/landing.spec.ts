@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test'
 
 const locales = [
   { code: 'en-US', heading: /Go client/, docs: 'Documentation', language: /^Language/, theme: /^Theme/ },
-  { code: 'de-DE', heading: /Go-Client/, docs: 'Dokumentation', language: /^Sprache/, theme: /^Farbschema/ },
+  { code: 'de-DE', heading: /Go-Client/, docs: 'Dokumentation', language: /^Sprache/, theme: /^Darstellung/ },
 ]
 
 // Every test fails on a violation of the content security policy, a console error such as a
