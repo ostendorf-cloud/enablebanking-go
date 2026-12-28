@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -770,5 +771,150 @@ func TestDoLogsNoSecrets(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Errorf("log leaks %q: %s", secret, out)
 		}
+	}
+}
+
+type psuCase struct {
+	name string
+	psu  *PSUHeaders
+	want map[string]string
+}
+
+func psuCases() []psuCase {
+	return []psuCase{
+		{"background", nil, nil},
+		{"empty", &PSUHeaders{}, nil},
+		{"partial", &PSUHeaders{Accept: "text/plain"}, map[string]string{"Psu-Accept": "text/plain"}},
+		{"all", &PSUHeaders{
+			IPAddress: "192.0.2.1", UserAgent: "Example/1", Referer: "https://example.com/",
+			Accept: "text/html, text/plain", AcceptCharset: "utf-8", AcceptEncoding: "gzip",
+			AcceptLanguage: "de, en", GeoLocation: "1.25,-2.5",
+		}, map[string]string{
+			"Psu-Ip-Address": "192.0.2.1", "Psu-User-Agent": "Example/1", "Psu-Referer": "https://example.com/",
+			"Psu-Accept": "text/html, text/plain", "Psu-Accept-Charset": "utf-8", "Psu-Accept-Encoding": "gzip",
+			"Psu-Accept-Language": "de, en", "Psu-Geo-Location": "1.25,-2.5",
+		}},
+	}
+}
+
+func checkPSU(t *testing.T, r *http.Request, want map[string]string) {
+	t.Helper()
+	count := 0
+	for k, v := range r.Header {
+		if strings.HasPrefix(k, "Psu-") {
+			count++
+			if expected, ok := want[k]; !ok || len(v) != 1 || v[0] != expected {
+				t.Error("wrong PSU header")
+			}
+		}
+	}
+	if count != len(want) {
+		t.Error("wrong number of PSU headers")
+	}
+}
+
+func TestConcurrentPSU(t *testing.T) {
+	t.Parallel()
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions/background":
+			checkPSU(t, r, nil)
+		case "/sessions/first":
+			checkPSU(t, r, map[string]string{"Psu-User-Agent": "one"})
+		case "/sessions/second":
+			checkPSU(t, r, map[string]string{"Psu-User-Agent": "two"})
+		default:
+			t.Error("unexpected request")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	var wg sync.WaitGroup
+	for id, agent := range map[string]string{"first": "one", "second": "two", "background": ""} {
+		wg.Go(func() {
+			if c.DeleteSessionWithPSU(context.Background(), id, PSUHeaders{UserAgent: agent}) != nil {
+				t.Error("delete failed")
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestPSURedirect(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		checkPSU(t, r, nil)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(target.Close)
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}), WithHTTPClient(&http.Client{}))
+	ctx := context.Background()
+	err := c.DeleteSessionWithPSU(ctx, "s", PSUHeaders{Accept: "text/plain"})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 307 || hits.Load() != 0 {
+		t.Fatal("PSU redirect was not stopped")
+	}
+	if c.DeleteSession(ctx, "s") != nil || hits.Load() != 1 {
+		t.Error("ordinary redirect changed")
+	}
+}
+
+type echoTransport struct{}
+
+func (echoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, &net.OpError{Op: r.Header.Get("Psu-User-Agent"), Err: context.Canceled}
+}
+
+func TestPSUErrors(t *testing.T) {
+	t.Parallel()
+	const marker = "ECHO_MARKER"
+	for _, tc := range []struct {
+		name, code string
+		transport  bool
+	}{
+		{"unknown", marker, false}, {"bank", "ASPSP_RATE_LIMIT_EXCEEDED", false}, {"transport", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			h := &http.Client{}
+			if tc.transport {
+				h.Transport = echoTransport{}
+			}
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				value := r.Header.Get("Psu-User-Agent")
+				w.Header().Set("Retry-After", "30")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_ = json.NewEncoder(w).Encode(errorBody{Error: tc.code, Message: value, Detail: json.RawMessage(strconv.Quote(value))})
+			}), WithHTTPClient(h), WithLogger(logger))
+			_, err := c.GetBalancesWithPSU(context.Background(), "a", PSUHeaders{UserAgent: marker})
+			if err == nil || logs.Len() == 0 || strings.Contains(logs.String()+err.Error(), marker) {
+				t.Fatal("missing or unsafe diagnostics")
+			}
+			if tc.transport {
+				var op *net.OpError
+				if !errors.Is(err, context.Canceled) || !errors.As(err, &op) {
+					t.Error("lost transport cause")
+				}
+				return
+			}
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != 429 || apiErr.Op != "get balances" ||
+				apiErr.Message != "" || apiErr.Detail != "" || apiErr.RetryAfter != 30*time.Second ||
+				!errors.Is(err, ErrRateLimited) {
+				t.Fatal("unexpected API error fields")
+			}
+			if tc.code == marker {
+				if apiErr.Code != "" || errors.Is(err, ErrBankRateLimited) {
+					t.Error("unknown code retained or misclassified")
+				}
+			} else if apiErr.Code != tc.code || !errors.Is(err, ErrBankRateLimited) {
+				t.Error("lost bank code")
+			}
+		})
 	}
 }

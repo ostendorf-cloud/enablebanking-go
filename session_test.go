@@ -41,6 +41,7 @@ func TestCreateSession(t *testing.T) {
 	var gotBody map[string]any
 
 	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checkPSU(t, r, nil)
 		gotPath, gotMethod = r.URL.Path, r.Method
 
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
@@ -141,6 +142,7 @@ func TestGetSessionShapes(t *testing.T) {
 	var gotPath, gotMethod string
 
 	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checkPSU(t, r, nil)
 		gotPath, gotMethod = r.URL.Path, r.Method
 
 		_, _ = w.Write([]byte(getResponse))
@@ -530,5 +532,30 @@ func TestSessionCanceledContext(t *testing.T) {
 
 	if err := c.DeleteSession(ctx, "id"); !errors.Is(err, context.Canceled) {
 		t.Errorf("delete: error = %v, want context.Canceled", err)
+	}
+}
+
+func TestDeleteSessionPSU(t *testing.T) {
+	t.Parallel()
+	for _, tc := range psuCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				checkPSU(t, r, tc.want)
+				if r.Method != http.MethodDelete || r.URL.Path != "/sessions/s" {
+					t.Error("unexpected session request")
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			var err error
+			if tc.psu == nil {
+				err = c.DeleteSession(context.Background(), "s")
+			} else {
+				err = c.DeleteSessionWithPSU(context.Background(), "s", *tc.psu)
+			}
+			if err != nil {
+				t.Error("delete failed")
+			}
+		})
 	}
 }

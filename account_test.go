@@ -608,3 +608,35 @@ func TestAccountCallsHonorContext(t *testing.T) {
 		t.Errorf("requests = %d, want 0", requests.Load())
 	}
 }
+
+func TestAccountPSU(t *testing.T) {
+	t.Parallel()
+	for _, tc := range psuCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				checkPSU(t, r, tc.want)
+				switch r.URL.Path {
+				case "/accounts/a/details":
+					_, _ = w.Write([]byte(`{}`))
+				case "/accounts/a/balances":
+					_, _ = w.Write([]byte(`{"balances":[]}`))
+				default:
+					t.Error("unexpected account path")
+				}
+			}))
+			ctx := context.Background()
+			var detailsErr, balancesErr error
+			if tc.psu == nil {
+				_, detailsErr = c.GetAccountDetails(ctx, "a")
+				_, balancesErr = c.GetBalances(ctx, "a")
+			} else {
+				_, detailsErr = c.GetAccountDetailsWithPSU(ctx, "a", *tc.psu)
+				_, balancesErr = c.GetBalancesWithPSU(ctx, "a", *tc.psu)
+			}
+			if detailsErr != nil || balancesErr != nil {
+				t.Error("account fetch failed")
+			}
+		})
+	}
+}

@@ -247,13 +247,18 @@ func PickBalance(bs []Balance, types ...BalanceType) (Balance, bool) {
 // GetAccountDetails returns the details of an account. The uid is the account uid from the
 // session, not the identification hash.
 func (c *Client) GetAccountDetails(ctx context.Context, accountUID string) (*AccountDetails, error) {
+	return c.GetAccountDetailsWithPSU(ctx, accountUID, PSUHeaders{})
+}
+
+// GetAccountDetailsWithPSU calls GetAccountDetails with the current person's PSU headers.
+func (c *Client) GetAccountDetailsWithPSU(ctx context.Context, accountUID string, psu PSUHeaders) (*AccountDetails, error) {
 	if accountUID == "" {
 		return nil, invalidField("account uid")
 	}
 
 	var body json.RawMessage
 
-	err := c.do(ctx, call{op: "get account details", method: http.MethodGet, segments: []string{"accounts", accountUID, "details"}}, &body)
+	err := c.do(ctx, call{psu: psu, op: "get account details", method: http.MethodGet, segments: []string{"accounts", accountUID, "details"}}, &body)
 	if err != nil {
 		return nil, err
 	}
@@ -273,13 +278,18 @@ func (c *Client) GetAccountDetails(ctx context.Context, accountUID string) (*Acc
 
 // GetBalances returns the balances of an account. The uid is the account uid from the session.
 func (c *Client) GetBalances(ctx context.Context, accountUID string) ([]Balance, error) {
+	return c.GetBalancesWithPSU(ctx, accountUID, PSUHeaders{})
+}
+
+// GetBalancesWithPSU calls GetBalances with the current person's PSU headers.
+func (c *Client) GetBalancesWithPSU(ctx context.Context, accountUID string, psu PSUHeaders) ([]Balance, error) {
 	if accountUID == "" {
 		return nil, invalidField("account uid")
 	}
 
 	var body json.RawMessage
 
-	err := c.do(ctx, call{op: "get balances", method: http.MethodGet, segments: []string{"accounts", accountUID, "balances"}}, &body)
+	err := c.do(ctx, call{psu: psu, op: "get balances", method: http.MethodGet, segments: []string{"accounts", accountUID, "balances"}}, &body)
 	if err != nil {
 		return nil, err
 	}

@@ -302,6 +302,10 @@ type TransactionsRequest struct {
 	// ContinuationKey continues after the page that returned it. A key is valid only in the
 	// session that got it.
 	ContinuationKey string
+
+	// PSU supplies headers for a person-triggered fetch. Nil or an empty value
+	// sends none. Transactions copies the values when the iterator is created.
+	PSU *PSUHeaders
 }
 
 // validate checks the request. The errors name the field and never its value.
@@ -397,6 +401,11 @@ func (c *Client) GetTransactions(ctx context.Context, req TransactionsRequest) (
 		return nil, err
 	}
 
+	var psu PSUHeaders
+	if req.PSU != nil {
+		psu = *req.PSU
+	}
+
 	var page TransactionsPage
 
 	err := c.do(ctx, call{
@@ -404,6 +413,7 @@ func (c *Client) GetTransactions(ctx context.Context, req TransactionsRequest) (
 		method:   http.MethodGet,
 		segments: []string{"accounts", req.AccountUID, "transactions"},
 		query:    req.query(),
+		psu:      psu,
 	}, &page)
 	if err != nil {
 		return nil, err
@@ -422,6 +432,11 @@ func (c *Client) GetTransactions(ctx context.Context, req TransactionsRequest) (
 //
 // Transactions arrive as the bank sends them, see TransactionsRequest on filtering.
 func (c *Client) Transactions(ctx context.Context, req TransactionsRequest) iter.Seq2[Transaction, error] {
+	if req.PSU != nil {
+		psu := *req.PSU
+		req.PSU = &psu
+	}
+
 	return func(yield func(Transaction, error) bool) {
 		if err := req.validate(); err != nil {
 			yield(Transaction{}, err)

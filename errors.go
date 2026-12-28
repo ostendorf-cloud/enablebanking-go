@@ -24,9 +24,15 @@ var (
 	// ErrConsentRevoked means the session was revoked or closed. The user has to authorize again.
 	ErrConsentRevoked = errors.New("enablebanking: consent revoked or closed")
 
-	// ErrRateLimited means the bank refused the request because of its rate limit. The APIError
+	// ErrRateLimited covers both bank and generic rate limits. The APIError
 	// carries a wait hint in RetryAfter.
 	ErrRateLimited = errors.New("enablebanking: rate limit exceeded")
+
+	// ErrBankRateLimited identifies ASPSP_RATE_LIMIT_EXCEEDED. Check it before ErrRateLimited.
+	ErrBankRateLimited = errors.New("enablebanking: bank rate limit exceeded")
+
+	// ErrPSUHeaderNotProvided means the API reported a missing required PSU header.
+	ErrPSUHeaderNotProvided = errors.New("enablebanking: missing PSU header")
 
 	// ErrUnauthorized means the API did not accept the application credentials.
 	ErrUnauthorized = errors.New("enablebanking: unauthorized")
@@ -40,6 +46,7 @@ const (
 	codeExpiredSession        = "EXPIRED_SESSION"
 	codeRevokedSession        = "REVOKED_SESSION"
 	codeClosedSession         = "CLOSED_SESSION"
+	codeMissingPSU            = "PSU_HEADER_NOT_PROVIDED"
 	codeRateLimit             = "ASPSP_RATE_LIMIT_EXCEEDED"
 	codeUnauthorizedAccess    = "UNAUTHORIZED_ACCESS"
 	codeAuthorizationMissing  = "AUTHORIZATION_NOT_PROVIDED"
@@ -53,7 +60,8 @@ const (
 // APIError is an error response of the API, or any non success response whose body is not one.
 //
 // It holds what the API said about the failure and never the request, a token or a response
-// body. errors.Is matches it against the kinds above.
+// body. With PSU headers, Message, Detail and unrecognized codes stay empty.
+// errors.Is matches it against the kinds above.
 type APIError struct {
 	// Op names the operation, for example "list aspsps".
 	Op string
@@ -80,7 +88,7 @@ var codePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 // Error implements error. The text carries the operation, status and code, never the message
 // or the detail, since both can echo identifiers. The code appears only when it has the shape of
-// an API error code. The Code field keeps the raw value.
+// an API error code. Without PSU headers Code keeps the raw value.
 func (e *APIError) Error() string {
 	text := fmt.Sprintf("enablebanking: %s: status %d", e.Op, e.Status)
 	if codePattern.MatchString(e.Code) {
@@ -98,22 +106,13 @@ func (e *APIError) Is(target error) bool {
 
 	kind := e.kind()
 
-	return kind != nil && kind == target
+	return kind != nil && (kind == target || (kind == ErrBankRateLimited && target == ErrRateLimited))
 }
 
 // kind maps the status and code to one of the sentinel errors, or nil.
 func (e *APIError) kind() error {
-	switch e.Code {
-	case codeExpiredSession:
-		return ErrConsentExpired
-	case codeRevokedSession, codeClosedSession:
-		return ErrConsentRevoked
-	case codeRateLimit:
-		return ErrRateLimited
-	case codeUnauthorizedAccess, codeAuthorizationMissing, codeUnauthorizedIP, codeAccessDenied:
-		return ErrUnauthorized
-	case codeBankError, codeBankTimeout, codeBankAccountNotReached:
-		return ErrBankUnavailable
+	if kind := codeKind(e.Code); kind != nil {
+		return kind
 	}
 
 	switch e.Status {
@@ -122,6 +121,25 @@ func (e *APIError) kind() error {
 	case http.StatusUnauthorized:
 		return ErrUnauthorized
 	case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return ErrBankUnavailable
+	}
+
+	return nil
+}
+
+func codeKind(code string) error {
+	switch code {
+	case codeExpiredSession:
+		return ErrConsentExpired
+	case codeRevokedSession, codeClosedSession:
+		return ErrConsentRevoked
+	case codeRateLimit:
+		return ErrBankRateLimited
+	case codeMissingPSU:
+		return ErrPSUHeaderNotProvided
+	case codeUnauthorizedAccess, codeAuthorizationMissing, codeUnauthorizedIP, codeAccessDenied:
+		return ErrUnauthorized
+	case codeBankError, codeBankTimeout, codeBankAccountNotReached:
 		return ErrBankUnavailable
 	}
 
