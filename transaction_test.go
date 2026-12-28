@@ -934,3 +934,51 @@ func TestGetTransactionsCanceledContext(t *testing.T) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }
+
+func TestTransactionPSU(t *testing.T) {
+	t.Parallel()
+	for _, tc := range psuCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int32
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				checkPSU(t, r, tc.want)
+				if r.URL.Path != "/accounts/a/transactions" {
+					t.Error("unexpected transaction path")
+				}
+				switch calls.Add(1) {
+				case 1, 2:
+					if r.URL.RawQuery != "" {
+						t.Error("unexpected first page query")
+					}
+					_, _ = w.Write([]byte(page("next")))
+				case 3:
+					if r.URL.RawQuery != "continuation_key=next" {
+						t.Error("wrong continuation")
+					}
+					_, _ = w.Write([]byte(page("")))
+				default:
+					t.Error("unexpected page")
+				}
+			}))
+			ctx := context.Background()
+			req := TransactionsRequest{AccountUID: "a", PSU: tc.psu}
+			if _, err := c.GetTransactions(ctx, req); err != nil {
+				t.Fatal("page failed")
+			}
+			seq := c.Transactions(ctx, req)
+			if req.PSU != nil {
+				req.PSU.UserAgent = "changed"
+			}
+			for _, err := range seq {
+				if err != nil {
+					t.Fatal("iterator failed")
+				}
+				t.Error("expected empty pages without errors")
+			}
+			if calls.Load() != 3 {
+				t.Error("missing page")
+			}
+		})
+	}
+}

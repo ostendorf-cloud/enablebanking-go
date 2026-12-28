@@ -60,7 +60,8 @@ const (
 // APIError is an error response of the API, or any non success response whose body is not one.
 //
 // It holds what the API said about the failure and never the request, a token or a response
-// body. errors.Is matches it against the kinds above.
+// body. With PSU headers, Message, Detail and unrecognized codes stay empty.
+// errors.Is matches it against the kinds above.
 type APIError struct {
 	// Op names the operation, for example "list aspsps".
 	Op string
@@ -87,7 +88,7 @@ var codePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 // Error implements error. The text carries the operation, status and code, never the message
 // or the detail, since both can echo identifiers. The code appears only when it has the shape of
-// an API error code. The Code field keeps the raw value.
+// an API error code. Without PSU headers Code keeps the raw value.
 func (e *APIError) Error() string {
 	text := fmt.Sprintf("enablebanking: %s: status %d", e.Op, e.Status)
 	if codePattern.MatchString(e.Code) {

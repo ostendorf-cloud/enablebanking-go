@@ -84,6 +84,7 @@ func isLoopbackHost(host string) bool {
 // WithHTTPClient sets the HTTP client. The default is a client with a 30 second timeout that
 // does not follow redirects. A client passed here should not follow them either: set its
 // CheckRedirect to return http.ErrUseLastResponse, so a 3xx response comes back as an APIError.
+// Calls with PSU headers always stop redirects on a copy of the supplied client.
 func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) error {
 		if h == nil {
@@ -140,7 +141,7 @@ func New(tokens TokenSource, opts ...Option) (*Client, error) {
 		http: &http.Client{
 			Timeout: 30 * time.Second,
 			// A redirect is returned as it is, so it surfaces as an APIError.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			CheckRedirect: stopRedirect,
 		},
 		tokens:    tokens,
 		tokenTTL:  DefaultTokenTTL,
@@ -167,7 +168,10 @@ type call struct {
 	segments []string
 	query    url.Values
 	body     any
+	psu      PSUHeaders
 }
+
+func stopRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // do sends the request and decodes a success response into out, when out is not nil.
 func (c *Client) do(ctx context.Context, cl call, out any) error {
@@ -191,16 +195,23 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 		return 0, err
 	}
 
-	resp, err := c.http.Do(req)
+	client := c.http
+	if cl.psu != (PSUHeaders{}) {
+		local := *client
+		local.CheckRedirect = stopRedirect
+		client = &local
+	}
+
+	resp, err := client.Do(req)
 	if err != nil {
-		return 0, transportError(cl.op, err)
+		return 0, cl.transportError(err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return resp.StatusCode, transportError(cl.op, err)
+		return resp.StatusCode, cl.transportError(err)
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -208,7 +219,7 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return resp.StatusCode, newAPIError(cl.op, resp, body, c.now())
+		return resp.StatusCode, cl.newAPIError(resp, body, c.now())
 	}
 
 	// An empty success body, for example a 204, has nothing to decode.
@@ -251,11 +262,10 @@ func decodeError(op string, err error) error {
 	}
 }
 
-// transportError wraps an error of http.Client.Do. The error of net/http names the URL, which can
-// carry identifiers, and a protocol error can quote bytes of the response. Only the texts of
-// context and network errors are kept. Every other cause gets a fixed text and stays reachable
-// through errors.Is and errors.As.
-func transportError(op string, err error) error {
+// transportError drops the URL and hides protocol errors that may quote response bytes.
+// Calls with PSU headers also hide context and network error text. The underlying
+// cause stays available through errors.Is and errors.As.
+func (cl call) transportError(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
@@ -263,11 +273,12 @@ func transportError(op string, err error) error {
 
 	var opErr *net.OpError
 
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &opErr) {
-		return fmt.Errorf("enablebanking: %s: %w", op, err)
+	if cl.psu == (PSUHeaders{}) && (errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.As(err, &opErr)) {
+		return fmt.Errorf("enablebanking: %s: %w", cl.op, err)
 	}
 
-	return &opaqueError{text: "enablebanking: " + op + ": request failed", cause: err}
+	return &opaqueError{text: "enablebanking: " + cl.op + ": request failed", cause: err}
 }
 
 // opaqueError carries a fixed text and keeps its cause for errors.Is and errors.As.
@@ -323,6 +334,7 @@ func (c *Client) newRequest(ctx context.Context, cl call) (*http.Request, error)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
+	cl.psu.apply(req.Header)
 
 	if cl.body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -369,8 +381,8 @@ type errorBody struct {
 	Detail  json.RawMessage `json:"detail"`
 }
 
-func newAPIError(op string, resp *http.Response, body []byte, now time.Time) *APIError {
-	e := &APIError{Op: op, Status: resp.StatusCode}
+func (cl call) newAPIError(resp *http.Response, body []byte, now time.Time) *APIError {
+	e := &APIError{Op: cl.op, Status: resp.StatusCode}
 
 	var parsed errorBody
 	if json.Unmarshal(body, &parsed) == nil {
@@ -381,6 +393,14 @@ func newAPIError(op string, resp *http.Response, body []byte, now time.Time) *AP
 		var detail string
 		if json.Unmarshal(parsed.Detail, &detail) == nil {
 			e.Detail = detail
+		}
+	}
+
+	// Even a plausible code can echo a header. Keep only codes we recognize.
+	if cl.psu != (PSUHeaders{}) {
+		e.Message, e.Detail = "", ""
+		if codeKind(e.Code) == nil {
+			e.Code = ""
 		}
 	}
 

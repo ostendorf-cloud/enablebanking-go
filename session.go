@@ -301,9 +301,14 @@ func (c *Client) GetSession(ctx context.Context, sessionID string) (*Session, er
 
 // DeleteSession ends the session and closes the consent at the bank where possible.
 func (c *Client) DeleteSession(ctx context.Context, sessionID string) error {
+	return c.DeleteSessionWithPSU(ctx, sessionID, PSUHeaders{})
+}
+
+// DeleteSessionWithPSU calls DeleteSession with the current person's PSU headers.
+func (c *Client) DeleteSessionWithPSU(ctx context.Context, sessionID string, psu PSUHeaders) error {
 	if sessionID == "" {
 		return invalidField("session id")
 	}
 
-	return c.do(ctx, call{op: "delete session", method: http.MethodDelete, segments: []string{"sessions", sessionID}}, nil)
+	return c.do(ctx, call{psu: psu, op: "delete session", method: http.MethodDelete, segments: []string{"sessions", sessionID}}, nil)
 }
