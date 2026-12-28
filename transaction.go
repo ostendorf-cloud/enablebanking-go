@@ -96,8 +96,8 @@ type Transaction struct {
 	EntryReference string
 	TransactionID  string
 
-	// Amount is the amount of the transaction as the API sends it, without a sign. Read
-	// CreditDebitIndicator for the direction.
+	// Amount is the amount of the transaction as the API sends it.
+	// CreditDebitIndicator gives the direction (CRDT incoming, DBIT outgoing).
 	Amount               Amount
 	CreditDebitIndicator CreditDebitIndicator
 	Status               TransactionStatus
@@ -187,6 +187,29 @@ func partial[T any](raw json.RawMessage) T {
 	return v
 }
 
+func transactionAmount(raw json.RawMessage) Amount {
+	w := partial[struct {
+		Currency string          `json:"currency"`
+		Value    json.RawMessage `json:"amount"`
+	}](raw)
+
+	a := Amount{Currency: w.Currency}
+	if len(w.Value) == 0 {
+		return a
+	}
+
+	// The enclosing decoder already checked the JSON syntax. Keep each number
+	// exactly as written, including trailing zeros and any exponent.
+	switch first := w.Value[0]; {
+	case first == '"':
+		a.Value = lenient[string](w.Value)
+	case first == '-' || (first >= '0' && first <= '9'):
+		a.Value = string(w.Value)
+	}
+
+	return a
+}
+
 // accountField decodes an account of a counterparty. An other identification of the wrong type
 // leaves Other nil. The decoder would leave an empty one behind, so drop an empty one.
 func accountField(raw json.RawMessage) AccountIdentification {
@@ -210,7 +233,7 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 	*t = Transaction{
 		EntryReference:          lenient[string](w.EntryReference),
 		TransactionID:           lenient[string](w.TransactionID),
-		Amount:                  partial[Amount](w.Amount),
+		Amount:                  transactionAmount(w.Amount),
 		CreditDebitIndicator:    lenient[CreditDebitIndicator](w.CreditDebitIndicator),
 		Status:                  lenient[TransactionStatus](w.Status),
 		BookingDate:             parseAPIDate(w.BookingDate),

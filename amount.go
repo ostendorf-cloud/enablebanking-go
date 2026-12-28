@@ -5,9 +5,9 @@ package enablebanking
 
 // Amount is a money value as the API sends it.
 //
-// Value is the decimal string from the API, for example "-12.50", with a dot as
-// the separator. It stays a string so no precision is lost. Callers parse it
-// with a decimal type of their choice.
+// Value holds the amount as text so callers can choose how to parse it.
+// For Transaction.Amount only, the decoder also accepts a JSON number
+// and preserves its exact spelling, including any sign and exponent.
 type Amount struct {
 	Currency string `json:"currency"`
 	Value    string `json:"amount"`
