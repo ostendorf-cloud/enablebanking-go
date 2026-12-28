@@ -364,6 +364,95 @@ func TestGetTransactionsDecodeErrorNamesNoValue(t *testing.T) {
 	}
 }
 
+func TestTransactionAmount(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		item string
+		want Amount
+	}{
+		{"quoted", `{"transaction_amount":{"currency":"EUR","amount":"2.50"}}`, Amount{Currency: "EUR", Value: "2.50"}},
+		{"escaped", `{"transaction_amount":{"currency":"EUR","amount":"2\u002e50"}}`, Amount{Currency: "EUR", Value: "2.50"}},
+		{"zero", `{"transaction_amount":{"currency":"EUR","amount":0}}`, Amount{Currency: "EUR", Value: "0"}},
+		{"negative zero", `{"transaction_amount":{"currency":"EUR","amount":-0}}`, Amount{Currency: "EUR", Value: "-0"}},
+		{"decimal", `{"transaction_amount":{"currency":"EUR","amount":2.5}}`, Amount{Currency: "EUR", Value: "2.5"}},
+		{"trailing zeros", `{"transaction_amount":{"currency":"EUR","amount":-12.500}}`, Amount{Currency: "EUR", Value: "-12.500"}},
+		{"precision", `{"transaction_amount":{"currency":"EUR","amount":9007199254740993.01}}`, Amount{Currency: "EUR", Value: "9007199254740993.01"}},
+		{"negative exponent", `{"transaction_amount":{"currency":"EUR","amount":1e-07}}`, Amount{Currency: "EUR", Value: "1e-07"}},
+		{"positive exponent", `{"transaction_amount":{"currency":"EUR","amount":-1.2300E+04}}`, Amount{Currency: "EUR", Value: "-1.2300E+04"}},
+		{"missing", `{}`, Amount{}},
+		{"null", `{"transaction_amount":null}`, Amount{}},
+		{"string", `{"transaction_amount":"5"}`, Amount{}},
+		{"missing value", `{"transaction_amount":{"currency":"EUR"}}`, Amount{Currency: "EUR"}},
+		{"null value", `{"transaction_amount":{"currency":"EUR","amount":null}}`, Amount{Currency: "EUR"}},
+		{"boolean", `{"transaction_amount":{"currency":"EUR","amount":true}}`, Amount{Currency: "EUR"}},
+		{"array", `{"transaction_amount":{"currency":"EUR","amount":[]}}`, Amount{Currency: "EUR"}},
+		{"object", `{"transaction_amount":{"currency":"EUR","amount":{}}}`, Amount{Currency: "EUR"}},
+		{"missing currency", `{"transaction_amount":{"amount":2.5}}`, Amount{Value: "2.5"}},
+		{"null currency", `{"transaction_amount":{"currency":null,"amount":2.5}}`, Amount{Value: "2.5"}},
+		{"bad currency", `{"transaction_amount":{"currency":5,"amount":2.5}}`, Amount{Value: "2.5"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			data := []byte(tt.item)
+			var tx Transaction
+			if err := tx.UnmarshalJSON(data); err != nil {
+				t.Fatalf("UnmarshalJSON: %v", err)
+			}
+
+			clear(data)
+			if tx.Amount != tt.want {
+				t.Errorf("amount = %+v, want %+v", tx.Amount, tt.want)
+			}
+			if string(tx.Raw) != tt.item {
+				t.Errorf("raw = %s, want %s", tx.Raw, tt.item)
+			}
+		})
+	}
+}
+
+func TestGetTransactionsMixedAmounts(t *testing.T) {
+	t.Parallel()
+
+	items := []string{
+		`{"transaction_amount":{"currency":"EUR","amount":"2.50"}}`,
+		`{"transaction_amount":{"currency":"EUR","amount":-1.2300E+04}}`,
+		`{"transaction_amount":{"currency":"USD","amount":false}}`,
+		`{"transaction_amount":{"currency":"USD","amount":3}}`,
+	}
+	want := []Amount{
+		{Currency: "EUR", Value: "2.50"},
+		{Currency: "EUR", Value: "-1.2300E+04"},
+		{Currency: "USD"},
+		{Currency: "USD", Value: "3"},
+	}
+
+	c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(page("next", items...)))
+	}))
+
+	got, err := c.GetTransactions(context.Background(), TransactionsRequest{AccountUID: testAccountUID})
+	if err != nil {
+		t.Fatalf("GetTransactions: %v", err)
+	}
+	if got.ContinuationKey != "next" || len(got.Transactions) != len(items) {
+		t.Fatalf("unexpected page: %+v", got)
+	}
+
+	for i, tx := range got.Transactions {
+		if tx.Amount != want[i] {
+			t.Errorf("item %d amount = %+v, want %+v", i, tx.Amount, want[i])
+		}
+		if string(tx.Raw) != items[i] {
+			t.Errorf("item %d raw = %s, want %s", i, tx.Raw, items[i])
+		}
+	}
+}
+
 func TestGetTransactionsFieldOfWrongType(t *testing.T) {
 	t.Parallel()
 
@@ -381,8 +470,6 @@ func TestGetTransactionsFieldOfWrongType(t *testing.T) {
 		{name: "indicator number", field: `"credit_debit_indicator":1`, want: func(tx Transaction) bool { return tx.CreditDebitIndicator == "" }},
 		{name: "remittance text", field: `"remittance_information":"text"`, want: func(tx Transaction) bool { return tx.RemittanceInformation == nil }},
 		{name: "remittance mixed list", field: `"remittance_information":["a",5]`, want: func(tx Transaction) bool { return tx.RemittanceInformation == nil }},
-		{name: "amount string", field: `"transaction_amount":"5"`, want: func(tx Transaction) bool { return tx.Amount == Amount{} }},
-		{name: "amount value number", field: `"transaction_amount":{"currency":"EUR","amount":2.5}`, want: func(tx Transaction) bool { return tx.Amount.Currency == "EUR" && tx.Amount.Value == "" }},
 		{name: "balance string", field: `"balance_after_transaction":"5"`, want: func(tx Transaction) bool { return tx.BalanceAfterTransaction == nil }},
 		{name: "creditor string", field: `"creditor":"Alice"`, want: func(tx Transaction) bool { return tx.Creditor == Party{} }},
 		{name: "debtor name number", field: `"debtor":{"name":5}`, want: func(tx Transaction) bool { return tx.Debtor == Party{} }},
@@ -424,8 +511,7 @@ func TestGetTransactionsFieldOfWrongType(t *testing.T) {
 				t.Errorf("unexpected transaction %+v", tx)
 			}
 
-			// The good field next to the bad one survives, unless the bad one is the amount.
-			if !strings.HasPrefix(tt.name, "amount") && tx.Amount != (Amount{Currency: "EUR", Value: "2.50"}) {
+			if tx.Amount != (Amount{Currency: "EUR", Value: "2.50"}) {
 				t.Errorf("amount = %+v", tx.Amount)
 			}
 		})
