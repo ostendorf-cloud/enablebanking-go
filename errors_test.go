@@ -6,6 +6,7 @@ package enablebanking
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,19 +25,20 @@ func TestAPIErrorKinds(t *testing.T) {
 		{name: "expired session", status: 401, body: `{"error":"EXPIRED_SESSION","message":"Session is expired"}`, want: ErrConsentExpired},
 		{name: "revoked session", status: 401, body: `{"error":"REVOKED_SESSION"}`, want: ErrConsentRevoked},
 		{name: "closed session", status: 401, body: `{"error":"CLOSED_SESSION"}`, want: ErrConsentRevoked},
-		{name: "rate limit by code", status: 429, body: `{"error":"ASPSP_RATE_LIMIT_EXCEEDED"}`, want: ErrRateLimited},
+		{name: "rate limit by code", status: 403, body: `{"error":"ASPSP_RATE_LIMIT_EXCEEDED"}`, want: ErrBankRateLimited},
 		{name: "rate limit by status only", status: 429, body: `{}`, want: ErrRateLimited},
 		{name: "unauthorized by code", status: 403, body: `{"error":"UNAUTHORIZED_ACCESS"}`, want: ErrUnauthorized},
 		{name: "unauthorized by status", status: 401, body: `{}`, want: ErrUnauthorized},
-		{name: "access denied", status: 403, body: `{"error":"ACCESS_DENIED"}`, want: ErrUnauthorized},
+		{name: "access denied", status: 403, body: `{"error":"ACCESS_DENIED","message":"PSU_HEADER_NOT_PROVIDED"}`, want: ErrUnauthorized},
 		{name: "bank error", status: 500, body: `{"error":"ASPSP_ERROR"}`, want: ErrBankUnavailable},
 		{name: "bank timeout", status: 408, body: `{"error":"ASPSP_TIMEOUT"}`, want: ErrBankUnavailable},
 		{name: "bad gateway html", status: 502, body: `<html>bad gateway</html>`, want: ErrBankUnavailable},
-		{name: "no kind", status: 422, body: `{"error":"PSU_HEADER_NOT_PROVIDED"}`, want: nil},
+		{name: "bare status", status: 422, body: `{}`},
+		{name: "missing header", status: 422, body: `{"error":"PSU_HEADER_NOT_PROVIDED"}`, want: ErrPSUHeaderNotProvided},
 		{name: "plain 500", status: 500, body: `{"error":"SOMETHING"}`, want: nil},
 	}
 
-	kinds := []error{ErrConsentExpired, ErrConsentRevoked, ErrRateLimited, ErrUnauthorized, ErrBankUnavailable}
+	kinds := []error{ErrConsentExpired, ErrConsentRevoked, ErrBankRateLimited, ErrPSUHeaderNotProvided, ErrRateLimited, ErrUnauthorized, ErrBankUnavailable}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -47,19 +49,21 @@ func TestAPIErrorKinds(t *testing.T) {
 				_, _ = w.Write([]byte(tt.body))
 			}))
 
-			err := c.do(context.Background(), call{op: "list aspsps", method: http.MethodGet, segments: []string{"aspsps"}}, nil)
+			_, err := c.GetBalances(context.Background(), "account")
+			err = fmt.Errorf("fetch: %w", err)
 
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) {
 				t.Fatalf("error = %v, want *APIError", err)
 			}
 
-			if apiErr.Status != tt.status || apiErr.Op != "list aspsps" {
+			if apiErr.Status != tt.status || apiErr.Op != "get balances" {
 				t.Errorf("status = %d, op = %q", apiErr.Status, apiErr.Op)
 			}
 
 			for _, kind := range kinds {
-				if got, want := errors.Is(err, kind), errors.Is(kind, tt.want); got != want {
+				want := errors.Is(kind, tt.want) || (errors.Is(tt.want, ErrBankRateLimited) && errors.Is(kind, ErrRateLimited))
+				if got := errors.Is(err, kind); got != want {
 					t.Errorf("errors.Is(err, %v) = %t, want %t", kind, got, want)
 				}
 			}
@@ -85,11 +89,14 @@ func TestRateLimitWaitHint(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 
 	tests := []struct {
-		name   string
-		header string
-		want   time.Duration
+		name    string
+		header  string
+		generic bool
+		want    time.Duration
 	}{
 		{name: "no header", want: DefaultRateLimitWait},
+		{name: "generic fallback", generic: true, want: DefaultRateLimitWait},
+		{name: "generic explicit", generic: true, header: "60", want: time.Minute},
 		{name: "seconds", header: "120", want: 2 * time.Minute},
 		{name: "unusable", header: "tomorrow", want: DefaultRateLimitWait},
 		{name: "negative", header: "-5", want: DefaultRateLimitWait},
@@ -113,6 +120,9 @@ func TestRateLimitWaitHint(t *testing.T) {
 				}
 
 				w.WriteHeader(http.StatusTooManyRequests)
+				if tt.generic {
+					return
+				}
 				_, _ = w.Write([]byte(`{"error":"ASPSP_RATE_LIMIT_EXCEEDED"}`))
 			}))
 			c.now = func() time.Time { return now }
