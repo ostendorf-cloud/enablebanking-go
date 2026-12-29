@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.2.1](https://github.com/ostendorf-cloud/enablebanking-go/compare/v0.2.0...v0.2.1) (2026-12-29)
+
+### Bug Fixes
+
+- **client:** resolve five consumer regressions (#31)
+
 ## [v0.2.0](https://github.com/ostendorf-cloud/enablebanking-go/compare/v0.1.0...v0.2.0) (2026-12-28)
 
 ### Breaking Changes
