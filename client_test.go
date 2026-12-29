@@ -918,3 +918,39 @@ func TestPSUErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestResponseSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	payload := page("", `{"entry_reference":"first"}`)
+	for _, tt := range []struct {
+		name    string
+		status  int
+		padding int
+		want    error
+	}{
+		{"oversized success", http.StatusOK, maxResponseBytes, ErrInvalidResponse},
+		{"exact limit", http.StatusOK, maxResponseBytes - len(payload), nil},
+		{"oversized error", http.StatusBadGateway, maxResponseBytes, ErrBankUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				chunk := strings.Repeat(" ", 32<<10)
+				for left := tt.padding; left > 0; left -= len(chunk) {
+					if _, err := io.WriteString(w, chunk[:min(left, len(chunk))]); err != nil {
+						return
+					}
+				}
+				_, _ = io.WriteString(w, payload)
+			}))
+			got, err := c.GetTransactions(t.Context(), TransactionsRequest{AccountUID: testAccountUID})
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("GetTransactions error = %v, want %v", err, tt.want)
+			}
+			if tt.want == nil && (len(got.Transactions) != 1 || got.Transactions[0].EntryReference != "first") {
+				t.Error("expected one transaction at the limit")
+			}
+		})
+	}
+}
