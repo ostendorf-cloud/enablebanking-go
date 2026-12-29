@@ -130,7 +130,7 @@ func TestRateLimitWaitHint(t *testing.T) {
 			}))
 			c.now = func() time.Time { return now }
 
-			err := c.do(context.Background(), call{op: "test", method: http.MethodGet, segments: []string{"x"}}, nil)
+			_, err := c.GetAccountDetails(t.Context(), testAccountUID)
 
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) {
