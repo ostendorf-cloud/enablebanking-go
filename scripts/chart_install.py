@@ -37,7 +37,7 @@ RELEASE = "site"
 DOCS = "localhost/enablebanking-go-docs:local"
 LANDING = "localhost/enablebanking-go-landing:local"
 IMAGES = {"docs": DOCS, "landing": LANDING}
-K3S_IMAGE = "docker.io/rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956"  # noqa: E501 - an image reference with its digest
+K3S_IMAGE = "docker.io/rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a"  # noqa: E501 - an image reference with its digest
 # The namespace of the allowed client, and the namespace of a pod that the policy must refuse.
 CLIENT_NAMESPACE = "enablebanking-go-client"
 OTHER_NAMESPACE = "enablebanking-go-other"
