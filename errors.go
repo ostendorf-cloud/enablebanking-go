@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -155,6 +156,10 @@ const maxRetryAfter = 24 * time.Hour
 func retryAfter(value string, now time.Time) (time.Duration, bool) {
 	seconds, err := strconv.Atoi(value)
 	if err != nil {
+		if errors.Is(err, strconv.ErrRange) && strings.TrimLeft(value, "0123456789") == "" {
+			return maxRetryAfter, true
+		}
+
 		date, dateErr := http.ParseTime(value)
 		if dateErr != nil {
 			return 0, false

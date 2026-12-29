@@ -23,7 +23,7 @@ import (
 // another host is not verified. Point WithBaseURL elsewhere for a test server.
 const ProductionURL = "https://api.enablebanking.com"
 
-// maxResponseBytes bounds what the client reads from one response.
+// maxResponseBytes limits decoding. Read one extra byte to detect oversized successes.
 const maxResponseBytes = 32 << 20
 
 // TokenSource creates the bearer token for a request. *Signer implements it.
@@ -209,17 +209,27 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	if err != nil {
-		return resp.StatusCode, cl.transportError(err)
-	}
-
 	if resp.StatusCode == http.StatusUnauthorized {
 		c.dropToken(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+	success := resp.StatusCode >= 200 && resp.StatusCode <= 299
+	limit := int64(maxResponseBytes)
+	if success && out != nil {
+		limit++
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return resp.StatusCode, cl.transportError(err)
+	}
+
+	if !success {
 		return resp.StatusCode, cl.newAPIError(resp, body, c.now())
+	}
+
+	if len(body) > maxResponseBytes {
+		return resp.StatusCode, fmt.Errorf("enablebanking: %s: response too large: %w", cl.op, ErrInvalidResponse)
 	}
 
 	// An empty success body, for example a 204, has nothing to decode.
@@ -324,6 +334,10 @@ func (c *Client) newRequest(ctx context.Context, cl call) (*http.Request, error)
 	req, err := http.NewRequestWithContext(ctx, cl.method, u.String(), body)
 	if err != nil {
 		return nil, fmt.Errorf("enablebanking: %s: build request: %w", cl.op, err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("enablebanking: %s: %w", cl.op, err)
 	}
 
 	token, err := c.bearer()

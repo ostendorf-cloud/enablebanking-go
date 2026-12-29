@@ -982,3 +982,27 @@ func TestTransactionPSU(t *testing.T) {
 		})
 	}
 }
+
+func TestTransactionsRepeatedWalk(t *testing.T) {
+	t.Parallel()
+	for _, start := range []string{"", "start"} {
+		t.Run("from "+start, func(t *testing.T) {
+			t.Parallel()
+			srv := &pagedServer{pages: map[string]string{
+				start:  page("next", `{"entry_reference":"first"}`),
+				"next": page("", `{"entry_reference":"second"}`),
+			}}
+			c, _ := newTestClient(t, srv)
+			seq := c.Transactions(t.Context(), TransactionsRequest{AccountUID: testAccountUID, ContinuationKey: start})
+			for walk := range 2 {
+				refs, err := entries(t, seq)
+				if err != nil || !reflect.DeepEqual(refs, []string{"first", "second"}) {
+					t.Errorf("walk %d: got %v, error %v", walk+1, refs, err)
+				}
+			}
+			if !reflect.DeepEqual(srv.requested(), []string{start, "next", start, "next"}) {
+				t.Error("unexpected continuation key sequence")
+			}
+		})
+	}
+}

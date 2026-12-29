@@ -918,3 +918,93 @@ func TestPSUErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestResponseSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	payload := page("", `{"entry_reference":"first"}`)
+	for _, tt := range []struct {
+		name    string
+		status  int
+		padding int
+		want    error
+	}{
+		{"oversized success", http.StatusOK, maxResponseBytes, ErrInvalidResponse},
+		{"exact limit", http.StatusOK, maxResponseBytes - len(payload), nil},
+		{"oversized error", http.StatusBadGateway, maxResponseBytes, ErrBankUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				chunk := strings.Repeat(" ", 32<<10)
+				for left := tt.padding; left > 0; left -= len(chunk) {
+					if _, err := io.WriteString(w, chunk[:min(left, len(chunk))]); err != nil {
+						return
+					}
+				}
+				_, _ = io.WriteString(w, payload)
+			}))
+			got, err := c.GetTransactions(t.Context(), TransactionsRequest{AccountUID: testAccountUID})
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("GetTransactions error = %v, want %v", err, tt.want)
+			}
+			if tt.want == nil && (len(got.Transactions) != 1 || got.Transactions[0].EntryReference != "first") {
+				t.Error("expected one transaction at the limit")
+			}
+		})
+	}
+}
+
+func TestInterruptedUnauthorized(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	c, tokens := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Content-Length", "10")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, "short")
+			return
+		}
+		_, _ = io.WriteString(w, "{}")
+	}))
+	if _, err := c.GetAccountDetails(t.Context(), testAccountUID); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected unexpected EOF, got %v", err)
+	}
+	if _, err := c.GetAccountDetails(t.Context(), testAccountUID); err != nil {
+		t.Fatalf("second request: %v", err)
+	}
+	if tokens.calls.Load() != 2 || requests.Load() != 2 {
+		t.Errorf("got %d signings and %d requests, want two each", tokens.calls.Load(), requests.Load())
+	}
+}
+
+func TestContextBeforeSigning(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	t.Cleanup(stop)
+	for _, tt := range []struct {
+		name    string
+		ctx     context.Context
+		account string
+		want    error
+	}{
+		{"canceled", canceled, testAccountUID, context.Canceled},
+		{"expired", expired, testAccountUID, context.DeadlineExceeded},
+		{"invalid account", canceled, "", ErrInvalidRequest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, tokens := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }))
+			tokens.err = errors.New("signing failed")
+			_, err := c.GetAccountDetails(tt.ctx, tt.account)
+			if !errors.Is(err, tt.want) {
+				t.Errorf("got %v, want %v", err, tt.want)
+			}
+			if got := tokens.calls.Load(); got != 0 {
+				t.Errorf("got %d signing calls, want zero", got)
+			}
+		})
+	}
+}
