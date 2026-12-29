@@ -431,13 +431,14 @@ func (c *Client) GetTransactions(ctx context.Context, req TransactionsRequest) (
 // pages, ends the iteration with ErrContinuationLoop.
 //
 // Transactions arrive as the bank sends them, see TransactionsRequest on filtering.
-func (c *Client) Transactions(ctx context.Context, req TransactionsRequest) iter.Seq2[Transaction, error] {
-	if req.PSU != nil {
-		psu := *req.PSU
-		req.PSU = &psu
+func (c *Client) Transactions(ctx context.Context, initial TransactionsRequest) iter.Seq2[Transaction, error] {
+	if initial.PSU != nil {
+		psu := *initial.PSU
+		initial.PSU = &psu
 	}
 
 	return func(yield func(Transaction, error) bool) {
+		req := initial
 		if err := req.validate(); err != nil {
 			yield(Transaction{}, err)
 
