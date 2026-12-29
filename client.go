@@ -336,6 +336,10 @@ func (c *Client) newRequest(ctx context.Context, cl call) (*http.Request, error)
 		return nil, fmt.Errorf("enablebanking: %s: build request: %w", cl.op, err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("enablebanking: %s: %w", cl.op, err)
+	}
+
 	token, err := c.bearer()
 	if err != nil {
 		return nil, fmt.Errorf("enablebanking: %s: create token: %w", cl.op, err)

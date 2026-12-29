@@ -977,3 +977,34 @@ func TestInterruptedUnauthorized(t *testing.T) {
 		t.Errorf("got %d signings and %d requests, want two each", tokens.calls.Load(), requests.Load())
 	}
 }
+
+func TestContextBeforeSigning(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	t.Cleanup(stop)
+	for _, tt := range []struct {
+		name    string
+		ctx     context.Context
+		account string
+		want    error
+	}{
+		{"canceled", canceled, testAccountUID, context.Canceled},
+		{"expired", expired, testAccountUID, context.DeadlineExceeded},
+		{"invalid account", canceled, "", ErrInvalidRequest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, tokens := newTestClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }))
+			tokens.err = errors.New("signing failed")
+			_, err := c.GetAccountDetails(tt.ctx, tt.account)
+			if !errors.Is(err, tt.want) {
+				t.Errorf("got %v, want %v", err, tt.want)
+			}
+			if got := tokens.calls.Load(); got != 0 {
+				t.Errorf("got %d signing calls, want zero", got)
+			}
+		})
+	}
+}
