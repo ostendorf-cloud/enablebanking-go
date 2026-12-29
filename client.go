@@ -209,6 +209,10 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		c.dropToken(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+	}
+
 	success := resp.StatusCode >= 200 && resp.StatusCode <= 299
 	limit := int64(maxResponseBytes)
 	if success && out != nil {
@@ -218,10 +222,6 @@ func (c *Client) send(ctx context.Context, cl call, out any) (int, error) {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return resp.StatusCode, cl.transportError(err)
-	}
-
-	if resp.StatusCode == http.StatusUnauthorized {
-		c.dropToken(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
 	}
 
 	if !success {

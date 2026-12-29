@@ -954,3 +954,26 @@ func TestResponseSizeLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestInterruptedUnauthorized(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	c, tokens := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Content-Length", "10")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, "short")
+			return
+		}
+		_, _ = io.WriteString(w, "{}")
+	}))
+	if _, err := c.GetAccountDetails(t.Context(), testAccountUID); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected unexpected EOF, got %v", err)
+	}
+	if _, err := c.GetAccountDetails(t.Context(), testAccountUID); err != nil {
+		t.Fatalf("second request: %v", err)
+	}
+	if tokens.calls.Load() != 2 || requests.Load() != 2 {
+		t.Errorf("got %d signings and %d requests, want two each", tokens.calls.Load(), requests.Load())
+	}
+}
